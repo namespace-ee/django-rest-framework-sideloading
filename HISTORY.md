@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- fix detail-view (and unpaginated list) sideloading of `Prefetch` objects with `to_attr` raising a `FieldError` ([#62](https://github.com/namespace-ee/django-rest-framework-sideloading/issues/62))
+  - sideloaded values are now collected from the prefetched objects, the same way as for paginated lists, instead of being queried again
+  - the `Prefetch` queryset is no longer evaluated without being limited to the requested objects
+  - as for paginated lists, the order of the sideloaded objects is not guaranteed: the model's `Meta.ordering` is no longer applied to them
+
 ## 2.3.0 (2026-09-01)
 
 - Migrate packaging and development tooling to [uv](https://docs.astral.sh/uv/)

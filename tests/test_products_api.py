@@ -1,5 +1,9 @@
+from unittest import mock
+
+from django.db import connection
 from django.db.models import Prefetch
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rest_framework import serializers, status
 from rest_framework.permissions import BasePermission
@@ -905,6 +909,118 @@ class TestDrfSideloadingPrefetchObjectsMatchingLookup(BaseTestCase):
         # check filtered_suppliers and filtered_partners are different from suppliers and partners!
         partner_names = {partner["name"] for partner in response_1.json()["partners"]}
         self.assertSetEqual({"Partner2", "Partner4"}, partner_names)
+
+
+class TestDrfSideloadingPrefetchToAttrUnpaginated(BaseTestCase):
+    """
+    Detail views and unpaginated lists must read `Prefetch(to_attr=...)` values from the prefetched objects,
+    as `to_attr` is not a model field that could be queried.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.active = Partner.objects.create(name="Active1")
+        self.other = Partner.objects.create(name="Other1")
+        self.product1.partners.add(self.active, self.other)
+        # must only be loaded if product2 is requested
+        self.product2.partners.add(Partner.objects.create(name="Active2"))
+
+        # the Prefetch objects live on the serializer class, define a new one for every test
+        active = Prefetch(
+            "partners", queryset=Partner.objects.filter(name__startswith="Active"), to_attr="active_partners"
+        )
+        other = Prefetch(
+            "partners", queryset=Partner.objects.filter(name__startswith="Other"), to_attr="other_partners"
+        )
+
+        class TempProductSideloadableSerializer(SideLoadableSerializer):
+            products = ProductSerializer(many=True)
+            active_partners = PartnerSerializer(many=True)
+            all_partners = PartnerSerializer(many=True)
+
+            class Meta:
+                primary = "products"
+                prefetches = {
+                    "active_partners": active,
+                    "all_partners": {"active_partners": active, "other_partners": other},
+                }
+
+        patcher = mock.patch.object(ProductViewSet, "sideloading_serializer_class", TempProductSideloadableSerializer)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def get_names(self, relation, product=None, sources=""):
+        path = reverse("product-detail", args=[product.pk]) if product else reverse("product-list")
+        response = self.client.get(path=path, data={"sideload": relation + sources}, **self.DEFAULT_HEADERS)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.json())
+        self.assertListEqual(["products", relation], list(response.json().keys()))
+        return sorted(partner["name"] for partner in response.json()[relation])
+
+    def test_detail_single_source(self):
+        self.assertListEqual(["Active1"], self.get_names("active_partners", self.product1))
+
+    def test_list_single_source(self):
+        self.assertListEqual(["Active1", "Active2"], self.get_names("active_partners"))
+
+    def test_detail_multi_source(self):
+        self.assertListEqual(["Active1", "Other1"], self.get_names("all_partners", self.product1))
+        self.assertListEqual(["Other1"], self.get_names("all_partners", self.product1, "[other_partners]"))
+
+    def test_list_multi_source(self):
+        self.assertListEqual(["Active1", "Active2", "Other1"], self.get_names("all_partners"))
+        self.assertListEqual(["Other1"], self.get_names("all_partners", sources="[other_partners]"))
+
+    def test_no_matching_rows(self):
+        Partner.objects.filter(name__startswith="Active").delete()
+        for product in (self.product1, None):
+            with self.subTest(view="detail" if product else "list"):
+                self.assertListEqual([], self.get_names("active_partners", product))
+                self.assertListEqual(["Other1"], self.get_names("all_partners", product))
+
+        # the empty result must not be remembered by the serializer class
+        self.product1.partners.add(Partner.objects.create(name="Active3"))
+        self.assertListEqual(["Active3"], self.get_names("active_partners", self.product1))
+
+    def test_detail_does_not_evaluate_the_whole_prefetch_queryset(self):
+        with CaptureQueriesContext(connection) as queries:
+            self.get_names("active_partners", self.product1)
+        partner_queries = [q["sql"] for q in queries if f'FROM "{Partner._meta.db_table}"' in q["sql"]]
+        self.assertTrue(partner_queries)
+        for sql in partner_queries:
+            self.assertIn('"product_id"', sql)
+
+
+class TestDrfSideloadingSourceNotPrefetched(BaseTestCase):
+    """Sources that don't match any prefetch must raise an error instead of being sideloaded as an empty list"""
+
+    def test_correct_exception_raised(self):
+        # `to_attr` is set on the category, not on the requested product
+        nested = Prefetch("category__products", queryset=Product.objects.all(), to_attr="nested_products")
+
+        class TempProductSideloadableSerializer(SideLoadableSerializer):
+            products = ProductSerializer(many=True)
+            mismatching_source = PartnerSerializer(source="partner", many=True)
+            single_source = ProductSerializer(many=True)
+            multi_source = ProductSerializer(many=True)
+
+            class Meta:
+                primary = "products"
+                prefetches = {
+                    "mismatching_source": "partners",
+                    "single_source": nested,
+                    "multi_source": {"nested": nested},
+                }
+
+        with mock.patch.object(ProductViewSet, "sideloading_serializer_class", TempProductSideloadableSerializer):
+            for path in (reverse("product-detail", args=[self.product1.pk]), reverse("product-list")):
+                for relation, source in (
+                    ("mismatching_source", "partner"),
+                    ("single_source", "nested_products"),
+                    ("multi_source", "nested_products"),
+                ):
+                    with self.subTest(path=path, relation=relation):
+                        with self.assertRaisesMessage(ValueError, f"No prefetch for {source} found!"):
+                            self.client.get(path=path, data={"sideload": relation}, **self.DEFAULT_HEADERS)
 
 
 class TestDrfSideloadingInvalidPrefetchObject(BaseTestCase):
