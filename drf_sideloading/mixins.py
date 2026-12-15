@@ -5,7 +5,6 @@ from itertools import chain
 from typing import Dict, List, Optional, Set, Union
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import models
 from django.db.models import Prefetch
 from django.db.models.fields.related_descriptors import (
     ForwardManyToOneDescriptor,
@@ -368,68 +367,27 @@ class SideloadableRelationsMixin(object):
 
     def get_sideloadable_page_from_queryset(self, queryset, relations_to_sideload: Dict):
         """
-        Populates page with sideloaded data by collecting ids form sideloaded values and then making into a query
-        """
+        Populates page with sideloaded data for detail views and unpaginated lists.
 
+        Values are collected from the prefetched objects, the same way as for paginated lists. They can't be queried
+        through the queryset, as `Prefetch.to_attr` is an attribute of the fetched objects, not a model field.
+        """
         if not relations_to_sideload:
             raise ValueError("relations_to_sideload is required")
-        # this works wonders, but can't be used when page is paginated...
-        sideloadable_page = {self.primary_field_name: queryset}
 
+        # a source that is not prefetched would silently be sideloaded as an empty list
+        prefetched = {getattr(x, "prefetch_to", x) for x in queryset._prefetch_related_lookups}
         for relation, source_keys in relations_to_sideload.items():
-            field = self.sideloadable_fields[relation]
-            field_source = field.child.source
-            source_model = field.child.Meta.model
-            relation_key = field_source or relation
-
-            related_ids = set()
-            sideloadable_field_source = self.sideloadable_field_sources.get(relation)
-            if isinstance(sideloadable_field_source, dict):
-                for src_key, src in sideloadable_field_source.items():
-                    if src_key in source_keys or source_keys is None or src_key == "__all__":
-                        related_ids |= set(queryset.values_list(src, flat=True))
+            sources = self.sideloadable_field_sources[relation]
+            if isinstance(sources, dict):
+                sources = [src for src_key, src in sources.items() if not source_keys or src_key in source_keys]
             else:
-                prefetch_key = field_source or self.sideloadable_field_sources[relation]
-                prefetch_object = next(
-                    (x for x in queryset._prefetch_related_lookups if getattr(x, "prefetch_to", None) == prefetch_key),
-                    None,
-                )
-                if prefetch_key in queryset._prefetch_related_lookups:
-                    related_ids |= set(queryset.values_list(prefetch_key, flat=True))
-                elif prefetch_object:
-                    if prefetch_object.queryset:
-                        # performance thing?
-                        # related_ids |= set(
-                        #     prefetch_object.queryset.filter(
-                        #         id__in=(queryset.values_list(prefetch_key, flat=True))
-                        #     ).values_list("id", flat=True)
-                        # )
+                sources = [self.sideloadable_fields[relation].child.source or sources]
+            for source in sources:
+                if source not in prefetched:
+                    raise ValueError(f"No prefetch for {source} found!")
 
-                        for obj in queryset.all():
-                            prefetched_data = getattr(obj, prefetch_key)
-                            if prefetched_data.__class__.__name__ in [
-                                "ManyRelatedManager",
-                                "RelatedManager",
-                            ]:
-                                related_ids |= set(prefetched_data.values_list("id", flat=True))
-                            elif isinstance(prefetched_data, models.Model):
-                                related_ids.add(prefetched_data.id)
-                            elif isinstance(prefetched_data, list):
-                                try:
-                                    related_ids |= set(x.id for x in prefetched_data)
-                                except AttributeError:
-                                    related_ids |= set(prefetched_data)
-                            elif prefetched_data:
-                                raise ValueError("???")
-
-                    else:
-                        related_ids |= set(queryset.values_list(prefetch_key, flat=True))
-                else:
-                    raise ValueError(f"No prefetch for {prefetch_key} found!")
-
-            sideloadable_page[relation_key] = source_model.objects.filter(id__in=related_ids)
-
-        return sideloadable_page
+        return self.get_sideloadable_page(page=list(queryset), relations_to_sideload=relations_to_sideload)
 
     def get_sideloadable_page(self, page, relations_to_sideload: Dict):
         """
