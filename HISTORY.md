@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.3.1 (2026-12-15)
 
 - fix detail-view (and unpaginated list) sideloading of `Prefetch` objects with `to_attr` raising a `FieldError` ([#62](https://github.com/namespace-ee/django-rest-framework-sideloading/issues/62))
   - sideloaded values are now collected from the prefetched objects, the same way as for paginated lists, instead of being queried again
