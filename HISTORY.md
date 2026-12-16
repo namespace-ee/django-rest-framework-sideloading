@@ -1,5 +1,35 @@
 # Changelog
 
+## 3.0.0 (unreleased)
+
+Sideloads are declared with `SideloadField`, which has a `source` and a `queryset` of its own. The `?sideload=` parameter
+and the response stay the same.
+
+- Add `SideloadField.filter_queryset()` to limit the sideloaded objects by the request
+- Sideloads no longer conflict with the prefetches of the view, and filtering them no longer changes the primary objects
+- The order of the sideloaded objects is now defined: that of the primary objects they are related to
+- Document a `SideloadField` as a list of its objects when drf-spectacular is installed
+
+### Upgrading from 2.x
+
+- Replace `SupplierSerializer(source="supplier", many=True)` with `SideloadField(SupplierSerializer, source="supplier")`.
+  The primary field stays a serializer with `many=True`
+- Remove `Meta.prefetches`:
+  - the lookup of the sideloaded objects becomes the `source`, and a dict of them stays a dict
+  - lookups nested under it go to the `queryset`: `["supplier", "supplier__metadata"]` becomes
+    `source="supplier", queryset=Supplier.objects.prefetch_related("metadata")`
+  - the queryset of a `Prefetch` becomes the `queryset` of the field; `to_attr` is not needed
+- Replace `add_sideloading_prefetch_filter()` of the view with `SideloadField.filter_queryset()`
+- Prefetch what the primary serializer needs in the view's `get_queryset()`. The prefetches of a sideload no longer
+  serve the primary objects
+- `get_sideloading_serializer()` and `get_sideloading_serializer_context()` are removed. The sideloading serializer gets
+  the context of the view's `get_serializer_context()`
+- A view that overrides `list()` or `retrieve()` and calls `get_serializer()` in them now supports sideloading
+- A view without `ListModelMixin` or `RetrieveModelMixin` no longer gets a route for the missing action, so the response
+  is `404` where the URL has no other methods, instead of `405`
+
+A view or serializer that still uses `Meta.prefetches` or `add_sideloading_prefetch_filter()` raises an error.
+
 ## 2.3.1 (2026-12-15)
 
 - fix detail-view (and unpaginated list) sideloading of `Prefetch` objects with `to_attr` raising a `FieldError` ([#62](https://github.com/namespace-ee/django-rest-framework-sideloading/issues/62))

@@ -1,17 +1,18 @@
-from collections import OrderedDict
-
 from rest_framework import serializers
-from rest_framework.fields import SkipField, empty
+
+from drf_sideloading.fields import SideloadField
 
 
 class SideLoadableSerializer(serializers.Serializer):
-    fields_to_load = None
-    relations_to_sideload = None
+    """
+    Serializes a list of primary objects together with the requested sideloads.
 
-    def __init__(self, instance=None, data=empty, relations_to_sideload=None, **kwargs):
-        self.relations_to_sideload = relations_to_sideload
-        self.fields_to_load = [self.Meta.primary] + list(relations_to_sideload.keys())
-        super(SideLoadableSerializer, self).__init__(instance=instance, data=data, **kwargs)
+    relations_to_sideload - the requested field names, with the selected source keys or None for all of them.
+    """
+
+    def __init__(self, *args, relations_to_sideload=None, **kwargs):
+        self.relations_to_sideload = relations_to_sideload or {}
+        super().__init__(*args, **kwargs)
 
     @classmethod
     def many_init(cls, *args, **kwargs):
@@ -19,49 +20,33 @@ class SideLoadableSerializer(serializers.Serializer):
 
     @classmethod
     def check_setup(cls):
-        # Check Meta class
-        if not cls._declared_fields:
-            raise ValueError("Setup error, no cls._declared_fields")
-        if not getattr(cls, "Meta", None) or not getattr(cls.Meta, "primary", None):
+        if not getattr(getattr(cls, "Meta", None), "primary", None):
             raise ValueError("Sideloadable serializer must have a Meta class defined with the 'primary' field name!")
         if cls.Meta.primary not in cls._declared_fields:
             raise ValueError("Sideloadable serializer Meta.primary must point to a field in the serializer!")
-        if getattr(cls.Meta, "prefetches", None):
-            if not isinstance(cls.Meta.prefetches, dict):
-                raise ValueError("Sideloadable serializer Meta attribute 'prefetches' must be a dict.")
-
-        # check serializer fields:
+        if hasattr(cls.Meta, "prefetches"):
+            raise ValueError("Meta.prefetches is not supported, set the source and queryset of each SideloadField")
         for name, field in cls._declared_fields.items():
-            if not getattr(field, "many", None):
-                raise ValueError(f"SideLoadable field '{name}' must be set as many=True")
-            if not isinstance(field.child, serializers.ModelSerializer):
-                raise ValueError(f"SideLoadable field '{name}' serializer must be inherited from ModelSerializer")
+            if name == cls.Meta.primary:
+                if not isinstance(field, serializers.ListSerializer):
+                    raise ValueError(f"Primary field '{name}' must be a serializer with many=True")
+            elif not isinstance(field, SideloadField):
+                raise ValueError(f"Sideloadable field '{name}' must be a SideloadField")
+
+    @property
+    def sideload_fields(self):
+        return {name: field for name, field in self.fields.items() if name != self.Meta.primary}
+
+    @property
+    def data(self):
+        # a plain dict: the browsable API would render an edit form for the serializer of a ReturnDict
+        return dict(super().data)
 
     def to_representation(self, instance):
-        """
-        Object instance -> Dict of primitive datatypes.
-        """
-        ret = OrderedDict()
-        fields = [
-            f
-            for f in self.fields.values()
-            if not f.write_only and f.source in instance.keys() and f.field_name in self.fields_to_load
-        ]
-
-        for field in fields:
-            try:
-                attribute = field.get_attribute(instance)
-            except SkipField:
-                continue
-
-            # We skip `to_representation` for `None` values so that fields do
-            # not have to explicitly deal with that case.
-            #
-            # For related fields with `use_pk_only_optimization` we need to
-            # resolve the pk value.
-            if getattr(attribute, "pk", attribute) is None:
-                ret[field.field_name] = None
-            else:
-                ret[field.field_name] = field.to_representation(attribute)
-
-        return ret
+        primary = self.Meta.primary
+        data = {primary: self.fields[primary].to_representation(instance)}
+        for name, field in self.sideload_fields.items():
+            if name in self.relations_to_sideload:
+                related_objects = field.get_related_objects(instance, self.relations_to_sideload[name])
+                data[name] = field.to_representation(related_objects)
+        return data

@@ -1,58 +1,54 @@
-from typing import Dict, Union
-
 from django.utils.translation import gettext_lazy as _
+from drf_spectacular.extensions import OpenApiSerializerFieldExtension
 from drf_spectacular.openapi import AutoSchema
-from drf_spectacular.utils import (
-    OpenApiExample,
-    OpenApiParameter,
-    OpenApiTypes,
-)
+from drf_spectacular.plumbing import build_array_type
+from drf_spectacular.utils import OpenApiExample, OpenApiParameter, OpenApiTypes
+
+
+class SideloadFieldExtension(OpenApiSerializerFieldExtension):
+    """Describes a SideloadField as a list of the objects that its serializer renders."""
+
+    target_class = "drf_sideloading.fields.SideloadField"
+    match_subclasses = True
+
+    def map_serializer_field(self, auto_schema, direction):
+        return build_array_type(auto_schema.resolve_serializer(self.target.serializer_class, direction).ref)
 
 
 class SideloadingAutoSchema(AutoSchema):
-    override_parameters = []
-
     def get_override_parameters(self):
-        if self.method == "GET":
-            # return self.override_parameters
-            self.view.initialize_serializer(request=getattr(self.view, "request", None))
-            sideloading_keys_sources: Dict[str, Union[str, Dict[str, str]]] = self.view.get_sideloading_field_sources()
-            sideloading_keys = list(k for k, v in sideloading_keys_sources.items() if isinstance(v, str))
-            multi_source_sideloading_items = {
-                k: list(v.keys()) for k, v in sideloading_keys_sources.items() if isinstance(v, dict)
-            }
-            examples = []
-            if sideloading_keys:
+        if not self.view.is_sideloadable:
+            return []
+
+        serializer_class = self.view.get_sideloading_serializer_class(request=self.view.request)
+        fields = serializer_class().sideload_fields
+        examples = []
+        single_source = [name for name, field in fields.items() if not field.is_multi_source]
+        if single_source:
+            examples.append(
+                OpenApiExample(name=_("Regular sideloading"), value=",".join(single_source[:2]), request_only=True)
+            )
+        for name, field in fields.items():
+            if field.is_multi_source:
                 examples.append(
                     OpenApiExample(
-                        name=_("Regular sideloading"),
-                        value=",".join(sideloading_keys[:2]),
+                        name=_("Multi source sideloading for %(name)s") % {"name": name},
+                        value=f"{name}[{','.join(field.sources)}]",
                         request_only=True,
                     )
                 )
-            for k, v in multi_source_sideloading_items.items():
-                examples.append(
-                    OpenApiExample(
-                        name=_(f"Multi source sideloading for {k}"),
-                        value=f"{k}[{','.join(v)}]",
-                        request_only=True,
-                    )
-                )
-            return [
-                OpenApiParameter(
-                    name="sideload",
-                    type=OpenApiTypes.STR,
-                    location=OpenApiParameter.QUERY,
-                    many=True,
-                    description=_(
-                        "This option allows you to fetch related obejcts for all of the relations with a signle query. "
-                        "Multi-source sideloadable fields can be filtered by the sources by declaring the required "
-                        "sources in square brackets after the sideloading key. All available Mutli-source fields will "
-                        "have an example provided with all available sources. The comma separated sources can be "
-                        "ommited with the square brackets if all sources are to be sideloaded."
-                    ),
-                    enum=sideloading_keys_sources.keys(),
-                    examples=examples,
-                )
-            ]
-        return []
+        return [
+            OpenApiParameter(
+                name=self.view.sideloading_query_param_name,
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                many=True,
+                description=_(
+                    "Includes the related objects of the selected relations in the response. The sources of a multi "
+                    "source relation can be selected in square brackets after its name, all of them are included "
+                    "by default."
+                ),
+                enum=list(fields),
+                examples=examples,
+            )
+        ]

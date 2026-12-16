@@ -2,8 +2,11 @@ import importlib.util
 
 import pytest
 from django.test import override_settings
+from django.urls import path
 
 from drf_sideloading.mixins import SideloadableRelationsMixin
+from tests.serializers import ProductSideloadableSerializer
+from tests.viewsets import ListOnlyProductViewSet
 
 spectacular_installed = importlib.util.find_spec("drf_spectacular") is not None
 
@@ -50,3 +53,23 @@ def test_sideload_parameter_is_documented():
     assert examples["Multi source sideloading for combined_suppliers"] == (
         "combined_suppliers[suppliers,backup_supplier]"
     )
+
+
+@pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
+@override_settings(REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema"})
+def test_sideloads_are_described_as_lists_of_their_objects():
+    from drf_spectacular.generators import SchemaGenerator
+    from drf_spectacular.helpers import forced_singular_serializer
+    from drf_spectacular.utils import extend_schema
+
+    class DocumentedViewSet(ListOnlyProductViewSet):
+        @extend_schema(responses=forced_singular_serializer(ProductSideloadableSerializer))
+        def list(self, request, *args, **kwargs):
+            return super().list(request, *args, **kwargs)
+
+    patterns = [path("products/", DocumentedViewSet.as_view({"get": "list"}))]
+    schemas = SchemaGenerator(patterns=patterns).get_schema(request=None, public=True)["components"]["schemas"]
+    main_suppliers = schemas["ProductSideloadable"]["properties"]["main_suppliers"]
+
+    assert main_suppliers["type"] == "array"
+    assert main_suppliers["items"] == {"$ref": "#/components/schemas/Supplier"}

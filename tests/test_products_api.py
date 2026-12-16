@@ -10,6 +10,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.renderers import BrowsableAPIRenderer, JSONRenderer
 from rest_framework.settings import api_settings
 
+from drf_sideloading.fields import SideloadField
 from drf_sideloading.serializers import SideLoadableSerializer
 from tests.models import Category, Partner, Product, ProductMetadata, Supplier, SupplierMetadata
 from tests.serializers import (
@@ -88,20 +89,13 @@ class ProductSideloadTestCase(BaseTestCase):
 
         class TempProductSideloadableSerializer(SideLoadableSerializer):
             products = ProductSerializer(many=True)
-            categories = CategorySerializer(source="category", many=True)
-            suppliers = SupplierSerializer(source="supplier", many=True)
-            partners = PartnerSerializer(many=True)
-            partners = PartnerSerializer(many=True)
-            metadata = ProductMetadataSerializer(many=True)
+            categories = SideloadField(CategorySerializer, source="category")
+            suppliers = SideloadField(SupplierSerializer, source="supplier")
+            partners = SideloadField(PartnerSerializer)
+            metadata = SideloadField(ProductMetadataSerializer)
 
             class Meta:
                 primary = "products"
-                prefetches = {
-                    "categories": "category",
-                    "suppliers": ["supplier", "supplier__metadata"],
-                    "partners": "partners",
-                    "metadata": "metadata",
-                }
 
         ProductViewSet.sideloading_serializer_class = TempProductSideloadableSerializer
 
@@ -258,26 +252,16 @@ class ProductMultiSourceSideloadTestCase(BaseTestCase):
 
         class TempProductSideloadableSerializer(SideLoadableSerializer):
             products = ProductSerializer(many=True)
-            categories = CategorySerializer(source="category", many=True)
-            main_suppliers = SupplierSerializer(source="supplier", many=True)
-            backup_suppliers = SupplierSerializer(source="backup_supplier", many=True)
-            partners = PartnerSerializer(many=True)
-            combined_suppliers = SupplierSerializer(many=True)
+            categories = SideloadField(CategorySerializer, source="category")
+            main_suppliers = SideloadField(SupplierSerializer, source="supplier")
+            backup_suppliers = SideloadField(SupplierSerializer, source="backup_supplier")
+            partners = SideloadField(PartnerSerializer)
+            combined_suppliers = SideloadField(
+                SupplierSerializer, source={"suppliers": "supplier", "backup_suppliers": "backup_supplier"}
+            )
 
             class Meta:
                 primary = "products"
-                prefetches = {
-                    "categories": "category",
-                    "main_suppliers": "supplier",
-                    "backup_suppliers": "backup_supplier",
-                    "partners": "partners",
-                    # These can be defined to always load them, else they will be
-                    # copied over form all sources or selected sources only.
-                    "combined_suppliers": {
-                        "suppliers": {"lookup": "supplier"},
-                        "backup_suppliers": {"lookup": "backup_supplier"},
-                    },
-                }
 
         ProductViewSet.sideloading_serializer_class = TempProductSideloadableSerializer
 
@@ -418,9 +402,9 @@ class TestDrfSideloadingNoMetaClassDefined(BaseTestCase):
 
         class TempProductSideloadableSerializer(SideLoadableSerializer):
             products = ProductSerializer(many=True)
-            categories = CategorySerializer(many=True)
-            suppliers = SupplierSerializer(many=True)
-            partners = PartnerSerializer(many=True)
+            categories = SideloadField(CategorySerializer)
+            suppliers = SideloadField(SupplierSerializer)
+            partners = SideloadField(PartnerSerializer)
 
         ProductViewSet.sideloading_serializer_class = TempProductSideloadableSerializer
 
@@ -443,9 +427,9 @@ class TestDrfSideloadingNoPrimaryDefined(BaseTestCase):
 
         class TempProductSideloadableSerializer(SideLoadableSerializer):
             products = ProductSerializer(many=True)
-            categories = CategorySerializer(many=True)
-            suppliers = SupplierSerializer(many=True)
-            partners = PartnerSerializer(many=True)
+            categories = SideloadField(CategorySerializer)
+            suppliers = SideloadField(SupplierSerializer)
+            partners = SideloadField(PartnerSerializer)
 
             class Meta:
                 pass
@@ -462,32 +446,6 @@ class TestDrfSideloadingNoPrimaryDefined(BaseTestCase):
             )
 
 
-class TestDrfSideloadingRelationsNotListSerializers(BaseTestCase):
-    """Run tests with invalid sideloadabale serializer setup (fields not set as many=True)"""
-
-    @classmethod
-    def setUpClass(cls):
-        super(TestDrfSideloadingRelationsNotListSerializers, cls).setUpClass()
-
-        class TempProductSideloadableSerializer(SideLoadableSerializer):
-            products = ProductSerializer(many=True)
-            categories = CategorySerializer()
-            suppliers = SupplierSerializer()
-            partners = PartnerSerializer(many=True)
-
-            class Meta:
-                primary = "products"
-
-        ProductViewSet.sideloading_serializer_class = TempProductSideloadableSerializer
-
-    def test_correct_exception_raised(self):
-        expected_error_message = "SideLoadable field 'categories' must be set as many=True"
-        with self.assertRaisesMessage(ValueError, expected_error_message):
-            self.client.get(
-                path=reverse("product-list"), data={"sideload": "categories,suppliers,partners"}, **self.DEFAULT_HEADERS
-            )
-
-
 class TestDrfSideloadingInvalidPrimary(BaseTestCase):
     """Run tests with invalid sideloadabale serializer setup (invalid primary_field)"""
 
@@ -497,9 +455,9 @@ class TestDrfSideloadingInvalidPrimary(BaseTestCase):
 
         class TempProductSideloadableSerializer(SideLoadableSerializer):
             products = ProductSerializer(many=True)
-            categories = CategorySerializer(many=True)
-            suppliers = SupplierSerializer(many=True)
-            partners = PartnerSerializer(many=True)
+            categories = SideloadField(CategorySerializer)
+            suppliers = SideloadField(SupplierSerializer)
+            partners = SideloadField(PartnerSerializer)
 
             class Meta:
                 primary = "other"
@@ -516,131 +474,45 @@ class TestDrfSideloadingInvalidPrimary(BaseTestCase):
             )
 
 
-class TestDrfSideloadingInvalidPrefetchesType(BaseTestCase):
-    """Run tests with invalid sideloadabale serializer setup (prefetches not described as a dict)"""
-
-    @classmethod
-    def setUpClass(cls):
-        super(TestDrfSideloadingInvalidPrefetchesType, cls).setUpClass()
-
-        class TempProductSideloadableSerializer(SideLoadableSerializer):
-            products = ProductSerializer(many=True)
-            categories = CategorySerializer(many=True)
-            suppliers = SupplierSerializer(many=True)
-            partners = PartnerSerializer(many=True)
-
-            class Meta:
-                primary = "products"
-                prefetches = (
-                    ("categories", "category"),
-                    ("suppliers", "supplier"),
-                    ("partners", "partners"),
-                )
-
-        ProductViewSet.sideloading_serializer_class = TempProductSideloadableSerializer
-
-    def test_correct_exception_raised(self):
-        expected_error_message = "Sideloadable serializer Meta attribute 'prefetches' must be a dict."
-        with self.assertRaisesMessage(ValueError, expected_error_message):
-            self.client.get(
-                path=reverse("product-list"),
-                data={"sideload": "categories,suppliers,partners"},
-                **self.DEFAULT_HEADERS,
-            )
-
-
-class TestDrfSideloadingInvalidPrefetchesValuesType(BaseTestCase):
-    """Run tests with invalid sideloadabale serializer setup (invalid prefetch types)"""
-
-    @classmethod
-    def setUpClass(cls):
-        super(TestDrfSideloadingInvalidPrefetchesValuesType, cls).setUpClass()
-
-        class TempProductSideloadableSerializer(SideLoadableSerializer):
-            products = ProductSerializer(many=True)
-            categories = CategorySerializer(many=True)
-            suppliers = SupplierSerializer(many=True)
-            partners = PartnerSerializer(many=True)
-
-            class Meta:
-                primary = "products"
-                prefetches = {
-                    "categories": "category",
-                    "suppliers": ["supplier"],
-                    "partners": 123,
-                }
-
-        ProductViewSet.sideloading_serializer_class = TempProductSideloadableSerializer
-
-    def test_correct_exception_raised(self):
-        expected_error_message = "prefetch with type '<class 'int'>' is not implemented"
-        with self.assertRaisesMessage(NotImplementedError, expected_error_message):
-            self.client.get(
-                path=reverse("product-list"),
-                data={"sideload": "categories,suppliers,partners"},
-                **self.DEFAULT_HEADERS,
-            )
-
-
-class TestDrfSideloadingValidPrefetches(BaseTestCase):
+class TestDrfSideloadingFilteredQuerysets(BaseTestCase):
     """
-    Run tests with prefetch is user defined and another prefetch for the same relation is also created.
-    Preftch.to_attr is not set. This should be automatically be set by our code.
+    Several sideloads can load the same relation through different querysets.
     """
 
     @classmethod
     def setUpClass(cls):
-        super(TestDrfSideloadingValidPrefetches, cls).setUpClass()
+        super(TestDrfSideloadingFilteredQuerysets, cls).setUpClass()
 
         class TempProductSideloadableSerializer(SideLoadableSerializer):
             products = ProductSerializer(many=True)
-            categories = CategorySerializer(source="category", many=True)
-            suppliers = SupplierSerializer(source="supplier", many=True)
-            filtered_suppliers = SupplierSerializer(many=True)
-            filtered_suppliers2 = SupplierSerializer(many=True)
-            partners = PartnerSerializer(many=True)
-            filtered_partners = PartnerSerializer(many=True)
-            combined_suppliers = SupplierSerializer(many=True)
-
-            class Meta:
-                primary = "products"
-                prefetches = {
-                    "categories": "category",
-                    "suppliers": ["supplier"],
-                    "partners": ["partners"],
+            categories = SideloadField(CategorySerializer, source="category")
+            suppliers = SideloadField(SupplierSerializer, source="supplier")
+            filtered_suppliers = SideloadField(
+                SupplierSerializer,
+                source="supplier",
+                queryset=Supplier.objects.filter(name__in=["Supplier2", "Supplier4"]),
+            )
+            filtered_suppliers2 = SideloadField(
+                SupplierSerializer, source="supplier", queryset=Supplier.objects.filter(name__in=["Supplier3"])
+            )
+            partners = SideloadField(PartnerSerializer)
+            filtered_partners = SideloadField(
+                PartnerSerializer, source="partners", queryset=Partner.objects.filter(name__in=["Partner2", "Partner4"])
+            )
+            combined_suppliers = SideloadField(
+                SupplierSerializer,
+                source={
                     "filtered_suppliers": Prefetch(
-                        lookup="supplier",
-                        queryset=Supplier.objects.filter(name__in=["Supplier2", "Supplier4"]),
-                        to_attr="filtered_suppliers",
+                        "supplier", queryset=Supplier.objects.filter(name__in=["Supplier2", "Supplier4"])
                     ),
                     "filtered_suppliers2": Prefetch(
-                        lookup="supplier",
-                        queryset=Supplier.objects.filter(name__in=["Supplier3"]),
-                        to_attr="filtered_suppliers2",
+                        "supplier", queryset=Supplier.objects.filter(name__in=["Supplier3"])
                     ),
-                    "filtered_partners": Prefetch(
-                        lookup="partners",
-                        queryset=Partner.objects.filter(name__in=["Partner2", "Partner4"]),
-                        to_attr="filtered_partners",
-                    ),
-                    "combined_suppliers": {
-                        "filtered_suppliers": Prefetch(
-                            lookup="supplier",
-                            queryset=Supplier.objects.filter(name__in=["Supplier2", "Supplier4"]),
-                            to_attr="filtered_suppliers",
-                        ),
-                        "filtered_suppliers2": Prefetch(
-                            lookup="supplier",
-                            queryset=Supplier.objects.filter(name__in=["Supplier3"]),
-                            to_attr="filtered_suppliers2",
-                        ),
-                        "filtered_partners": Prefetch(
-                            lookup="partners",
-                            queryset=Partner.objects.filter(name__in=["Partner2", "Partner4"]),
-                            to_attr="filtered_partners",
-                        ),
-                    },
-                }
+                },
+            )
+
+            class Meta:
+                primary = "products"
 
         ProductViewSet.sideloading_serializer_class = TempProductSideloadableSerializer
 
@@ -746,175 +618,9 @@ class TestDrfSideloadingValidPrefetches(BaseTestCase):
         self.assertSetEqual({"Partner2", "Partner4"}, filtered_partner_names)
 
 
-class TestDrfSideloadingInvalidPrefetchSource(BaseTestCase):
+class TestDrfSideloadingQuerysetPerSource(BaseTestCase):
     """
-    Run tests with prefetch is user defined and another prefetch for the same relation is also created.
-    Preftch.to_attr is not set. This should be automatically be set by our code.
-    """
-
-    @classmethod
-    def setUpClass(cls):
-        super(TestDrfSideloadingInvalidPrefetchSource, cls).setUpClass()
-
-        class TempProductSideloadableSerializer(SideLoadableSerializer):
-            products = ProductSerializer(many=True)
-            categories = CategorySerializer(source="category", many=True)
-            suppliers = SupplierSerializer(source="supplier", many=True)
-            filtered_suppliers = SupplierSerializer(source="supplier", many=True, read_only=True)
-            filtered_suppliers2 = SupplierSerializer(source="supplier", many=True, read_only=True)
-            partners = PartnerSerializer(many=True)
-            filtered_partners = PartnerSerializer(source="partners", many=True, read_only=True)
-            combined_suppliers = SupplierSerializer(many=True)
-
-            class Meta:
-                primary = "products"
-                prefetches = {
-                    "categories": "category",
-                    "suppliers": ["supplier"],
-                    "filtered_suppliers": Prefetch(
-                        lookup="supplier",
-                        queryset=Supplier.objects.filter(name__in=["Supplier2", "Supplier4"]),
-                        to_attr="filtered_suppliers",
-                    ),
-                    "filtered_suppliers2": Prefetch(
-                        lookup="supplier",
-                        queryset=Supplier.objects.filter(name__in=["Supplier3"]),
-                        to_attr="filtered_suppliers2",
-                    ),
-                    "filtered_partners": Prefetch(
-                        lookup="partners",
-                        queryset=Partner.objects.filter(name__in=["Partner2", "Partner4"]),
-                        to_attr="filtered_partners",
-                    ),
-                    "combined_suppliers": {
-                        "filtered_suppliers": Prefetch(
-                            lookup="supplier",
-                            queryset=Supplier.objects.filter(name__in=["Supplier2", "Supplier4"]),
-                            to_attr="filtered_suppliers",
-                        ),
-                        "filtered_suppliers2": Prefetch(
-                            lookup="supplier",
-                            queryset=Supplier.objects.filter(name__in=["Supplier3"]),
-                            to_attr="filtered_suppliers2",
-                        ),
-                        "filtered_partners": Prefetch(
-                            lookup="partners",
-                            queryset=Partner.objects.filter(name__in=["Partner2", "Partner4"]),
-                            to_attr="filtered_partners",
-                        ),
-                    },
-                }
-
-        ProductViewSet.sideloading_serializer_class = TempProductSideloadableSerializer
-
-    def test_sideloading_combined_suppliers_with_mismatching_to_attr_and_source(self):
-        msg = (
-            "ideloadable field 'filtered_suppliers' Prefetch 'to_attr' can't be different from source defined. "
-            "Tip: Remove source from field serializer."
-        )
-        with self.assertRaisesMessage(ValueError, msg):
-            self.client.get(
-                path=reverse("product-list"),
-                data={"sideload": "filtered_suppliers"},
-                **self.DEFAULT_HEADERS,
-            )
-
-
-class TestDrfSideloadingValidPrefetchObjectsImplicit(BaseTestCase):
-    """
-    Run tests with prefetch is user defined and another prefetch for the same relation is also created.
-    Preftch.to_attr is not set. add field name as default.
-    """
-
-    @classmethod
-    def setUpClass(cls):
-        super(TestDrfSideloadingValidPrefetchObjectsImplicit, cls).setUpClass()
-
-        class TempProductSideloadableSerializer(SideLoadableSerializer):
-            products = ProductSerializer(many=True)
-            categories = CategorySerializer(source="category", many=True)
-            suppliers = SupplierSerializer(source="supplier", many=True)
-            filtered_suppliers = SupplierSerializer(source="supplier", many=True)
-            partners = PartnerSerializer(many=True)
-
-            class Meta:
-                primary = "products"
-                prefetches = {
-                    "categories": "category",
-                    "suppliers": ["supplier"],
-                    # "partners": ["products__partners"],
-                    "filtered_suppliers": Prefetch(
-                        lookup="supplier",
-                        queryset=Supplier.objects.filter(name__in=["Supplier2", "Supplier4"]),
-                        # to_attr="filtered_suppliers",
-                    ),
-                }
-
-        ProductViewSet.sideloading_serializer_class = TempProductSideloadableSerializer
-
-    def test_sideloading_with_prefetch_object_without_to_attr(self):
-        msg = (
-            "Can't add filtered Prefetch 'supplier'. Existing prefetch does not have filters. "
-            "APIView might have an unfiltered prefetch_related that sideloading is trying to filter."
-        )
-        with self.assertRaisesMessage(ValueError, msg):
-            self.client.get(
-                path=reverse("product-list"),
-                data={"sideload": "categories,suppliers,filtered_suppliers,partners"},
-                **self.DEFAULT_HEADERS,
-            )
-
-
-class TestDrfSideloadingPrefetchObjectsMatchingLookup(BaseTestCase):
-    """
-    Use Prefetch object on a field where lookup matches field name
-    """
-
-    @classmethod
-    def setUpClass(cls):
-        super(TestDrfSideloadingPrefetchObjectsMatchingLookup, cls).setUpClass()
-
-        class TempProductSideloadableSerializer(SideLoadableSerializer):
-            products = ProductSerializer(many=True)
-            categories = CategorySerializer(source="category", many=True)
-            suppliers = SupplierSerializer(source="supplier", many=True)
-            partners = PartnerSerializer(many=True)
-
-            class Meta:
-                primary = "products"
-                prefetches = {
-                    "categories": "category",
-                    "suppliers": ["supplier"],
-                    "partners": Prefetch(
-                        lookup="partners",
-                        queryset=Partner.objects.filter(name__in=["Partner2", "Partner4"]),
-                        # to_attr="partners",  # we are testing a case where this is not set.
-                    ),
-                }
-
-        ProductViewSet.sideloading_serializer_class = TempProductSideloadableSerializer
-
-    def test_sideloading_with_prefetch_object_without_to_attr_but_lookup_matching_field(self):
-        response_1 = self.client.get(
-            path=reverse("product-list"),
-            data={"sideload": "categories,partners"},
-            **self.DEFAULT_HEADERS,
-        )
-        self.assertEqual(response_1.status_code, status.HTTP_200_OK, response_1.data)
-        self.assertIsInstance(response_1.json(), dict)
-        self.assertListEqual(
-            ["products", "categories", "partners"],
-            list(response_1.json().keys()),
-        )
-        # check filtered_suppliers and filtered_partners are different from suppliers and partners!
-        partner_names = {partner["name"] for partner in response_1.json()["partners"]}
-        self.assertSetEqual({"Partner2", "Partner4"}, partner_names)
-
-
-class TestDrfSideloadingPrefetchToAttrUnpaginated(BaseTestCase):
-    """
-    Detail views and unpaginated lists must read `Prefetch(to_attr=...)` values from the prefetched objects,
-    as `to_attr` is not a model field that could be queried.
+    The sources of a field can have a queryset each, on detail views and on lists.
     """
 
     def setUp(self):
@@ -925,25 +631,16 @@ class TestDrfSideloadingPrefetchToAttrUnpaginated(BaseTestCase):
         # must only be loaded if product2 is requested
         self.product2.partners.add(Partner.objects.create(name="Active2"))
 
-        # the Prefetch objects live on the serializer class, define a new one for every test
-        active = Prefetch(
-            "partners", queryset=Partner.objects.filter(name__startswith="Active"), to_attr="active_partners"
-        )
-        other = Prefetch(
-            "partners", queryset=Partner.objects.filter(name__startswith="Other"), to_attr="other_partners"
-        )
+        active = Prefetch("partners", queryset=Partner.objects.filter(name__startswith="Active"))
+        other = Prefetch("partners", queryset=Partner.objects.filter(name__startswith="Other"))
 
         class TempProductSideloadableSerializer(SideLoadableSerializer):
             products = ProductSerializer(many=True)
-            active_partners = PartnerSerializer(many=True)
-            all_partners = PartnerSerializer(many=True)
+            active_partners = SideloadField(PartnerSerializer, source="partners", queryset=active.queryset)
+            all_partners = SideloadField(PartnerSerializer, source={"active_partners": active, "other_partners": other})
 
             class Meta:
                 primary = "products"
-                prefetches = {
-                    "active_partners": active,
-                    "all_partners": {"active_partners": active, "other_partners": other},
-                }
 
         patcher = mock.patch.object(ProductViewSet, "sideloading_serializer_class", TempProductSideloadableSerializer)
         patcher.start()
@@ -990,99 +687,14 @@ class TestDrfSideloadingPrefetchToAttrUnpaginated(BaseTestCase):
             self.assertIn('"product_id"', sql)
 
 
-class TestDrfSideloadingSourceNotPrefetched(BaseTestCase):
-    """Sources that don't match any prefetch must raise an error instead of being sideloaded as an empty list"""
-
-    def test_correct_exception_raised(self):
-        # `to_attr` is set on the category, not on the requested product
-        nested = Prefetch("category__products", queryset=Product.objects.all(), to_attr="nested_products")
-
-        class TempProductSideloadableSerializer(SideLoadableSerializer):
-            products = ProductSerializer(many=True)
-            mismatching_source = PartnerSerializer(source="partner", many=True)
-            single_source = ProductSerializer(many=True)
-            multi_source = ProductSerializer(many=True)
-
-            class Meta:
-                primary = "products"
-                prefetches = {
-                    "mismatching_source": "partners",
-                    "single_source": nested,
-                    "multi_source": {"nested": nested},
-                }
-
-        with mock.patch.object(ProductViewSet, "sideloading_serializer_class", TempProductSideloadableSerializer):
-            for path in (reverse("product-detail", args=[self.product1.pk]), reverse("product-list")):
-                for relation, source in (
-                    ("mismatching_source", "partner"),
-                    ("single_source", "nested_products"),
-                    ("multi_source", "nested_products"),
-                ):
-                    with self.subTest(path=path, relation=relation):
-                        with self.assertRaisesMessage(ValueError, f"No prefetch for {source} found!"):
-                            self.client.get(path=path, data={"sideload": relation}, **self.DEFAULT_HEADERS)
-
-
-class TestDrfSideloadingInvalidPrefetchObject(BaseTestCase):
-    """
-    Run tests with prefetch is user defined and another prefetch for the same relation is also created.
-    Preftch.to_attr is invlalid
-    """
-
-    @classmethod
-    def setUpClass(cls):
-        super(TestDrfSideloadingInvalidPrefetchObject, cls).setUpClass()
-
-        class TempProductSideloadableSerializer(SideLoadableSerializer):
-            products = ProductSerializer(many=True)
-            categories = CategorySerializer(source="category", many=True)
-            suppliers = SupplierSerializer(source="supplier", many=True)
-            filtered_suppliers = SupplierSerializer(source="supplier", many=True)
-            partners = PartnerSerializer(many=True)
-            filtered_partners = PartnerSerializer(source="partners", many=True)
-
-            class Meta:
-                primary = "products"
-                prefetches = {
-                    "categories": "category",
-                    "suppliers": ["supplier"],
-                    "filtered_suppliers": Prefetch(
-                        lookup="supplier",
-                        queryset=Supplier.objects.filter(name__in=["Supplier2", "Supplier4"]),
-                        to_attr="wrong_field",
-                    ),
-                    # "partners": None,
-                    "filtered_partners": Prefetch(
-                        lookup="partners",
-                        queryset=Partner.objects.filter(name__in=["Partner2", "Partner4"]),
-                        to_attr="wrong_field_2",
-                    ),
-                }
-
-        ProductViewSet.sideloading_serializer_class = TempProductSideloadableSerializer
-
-    def test_sideloading_with_prefetches(self):
-        # cases where field source is present but Prefetch.to_attr mismatches
-        msg = (
-            "Sideloadable field 'filtered_suppliers' Prefetch 'to_attr' can't be different from source defined. "
-            "Tip: Remove source from field serializer."
-        )
-        with self.assertRaisesMessage(ValueError, msg):
-            self.client.get(
-                path=reverse("product-list"),
-                data={"sideload": "categories,suppliers,filtered_suppliers,partners"},
-                **self.DEFAULT_HEADERS,
-            )
-
-
 class TestDrfSideloadingWithoutListModelMixin(BaseTestCase):
     def test_list(self):
         response = self.client.get(
-            path=reverse("productretreiveonly-list"),
+            path="/productretreiveonly/",
             data={"sideload": "categories"},
             **self.DEFAULT_HEADERS,
         )
-        self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
     def test_detail(self):
         response = self.client.get(
@@ -1104,11 +716,11 @@ class TestDrfSideloadingWithoutRetreiveModelMixin(BaseTestCase):
 
     def test_detail(self):
         response = self.client.get(
-            path=reverse("productlistonly-detail", args=[self.product1.id]),
+            path=f"/productlistonly/{self.product1.id}/",
             data={"sideload": "categories"},
             **self.DEFAULT_HEADERS,
         )
-        self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
 
 class TestDrfSideloadingListModelMixinAfterSideloading(BaseTestCase):
@@ -1154,17 +766,12 @@ class TestDrfSideloadingBrowsableApiPermissions(BaseTestCase):
 
         class TempProductSideloadableSerializer(SideLoadableSerializer):
             products = ProductSerializer(many=True)
-            categories = CategorySerializer(source="category", many=True)
-            suppliers = SupplierSerializer(source="supplier", many=True)
-            partners = PartnerSerializer(many=True)
+            categories = SideloadField(CategorySerializer, source="category")
+            suppliers = SideloadField(SupplierSerializer, source="supplier")
+            partners = SideloadField(PartnerSerializer)
 
             class Meta:
                 primary = "products"
-                prefetches = {
-                    "categories": "category",
-                    "suppliers": ["supplier"],
-                    # "partners": None,
-                }
 
         ProductViewSet.renderer_classes = (BrowsableAPIRenderer, JSONRenderer)
         ProductViewSet.permission_classes = (ProductPermission,)
@@ -1238,14 +845,13 @@ class ProductSideloadSameSourceDuplicationTestCase(BaseTestCase):
 
         class TempProductSideloadableSerializer(SideLoadableSerializer):
             products = ProductSerializer(many=True)
-            categories = CategorySerializer(source="category", many=True)
-            old_categories = OldCategorySerializer(source="category", many=True)
-            suppliers = SupplierSerializer(source="supplier", many=True)
-            partners = PartnerSerializer(many=True)
+            categories = SideloadField(CategorySerializer, source="category")
+            old_categories = SideloadField(OldCategorySerializer, source="category")
+            suppliers = SideloadField(SupplierSerializer, source="supplier")
+            partners = SideloadField(PartnerSerializer)
 
             class Meta:
                 primary = "products"
-                prefetches = {"category": "category", "old_categories": "category"}
 
         ProductViewSet.sideloading_serializer_class = TempProductSideloadableSerializer
 
@@ -1255,7 +861,6 @@ class ProductSideloadSameSourceDuplicationTestCase(BaseTestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.json())
         self.assertIsInstance(response.json(), dict)
-        self.assertListEqual(["products", "category"], list(response.data.serializer.instance.keys()))
         self.assertListEqual(["products", "categories"], list(response.json().keys()))
 
     def test_list_sideload_old_categories(self):
@@ -1264,7 +869,6 @@ class ProductSideloadSameSourceDuplicationTestCase(BaseTestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.json())
         self.assertIsInstance(response.json(), dict)
-        self.assertListEqual(["products", "category"], list(response.data.serializer.instance.keys()))
         self.assertListEqual(["products", "old_categories"], list(response.json().keys()))
 
     def test_list_sideload_new_categories_and_old_categories(self):
@@ -1273,7 +877,6 @@ class ProductSideloadSameSourceDuplicationTestCase(BaseTestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.json())
         self.assertIsInstance(response.json(), dict)
-        self.assertListEqual(["products", "category"], list(response.data.serializer.instance.keys()))
         self.assertListEqual(["products", "categories", "old_categories"], list(response.json().keys()))
 
 
