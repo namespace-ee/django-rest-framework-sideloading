@@ -160,6 +160,7 @@ class LoadingTestCase(SideloadTestCase):
     def test_source_selection_errors(self):
         for sideload, message in (
             ("all_suppliers[]", "'all_suppliers' source can not be empty."),
+            ("all_suppliers[main,]", "'all_suppliers' sources  are not defined."),
             ("all_suppliers[main,other]", "'all_suppliers' sources other are not defined."),
             ("suppliers[main]", "'suppliers' is not a multi source field."),
             ("products", "'products' is not one of the available choices."),
@@ -168,6 +169,103 @@ class LoadingTestCase(SideloadTestCase):
                 response = self.client.get("/product/", {"sideload": sideload}, headers={"Accept": "application/json"})
                 self.assertEqual(400, response.status_code)
                 self.assertEqual({"sideload": [message]}, response.json())
+
+
+class MultiSourceTestCase(SideloadTestCase):
+    """Product1 relates to Acme and Globex, Product2 to Initech and Umbrella; each source gives two of the four."""
+
+    class CountingSideloadField(SideloadField):
+        filtered = 0
+
+        def filter_queryset(self, queryset):
+            type(self).filtered += 1
+            return queryset.exclude(name="Umbrella")
+
+    class Serializer(SideLoadableSerializer):
+        products = ProductSerializer(many=True)
+
+        class Meta:
+            primary = "products"
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        initech, umbrella = [Supplier.objects.create(name=name) for name in ("Initech", "Umbrella")]
+        Product.objects.filter(pk=cls.product2.pk).update(supplier=initech, backup_supplier=umbrella)
+
+    def setUp(self):
+        self.CountingSideloadField.filtered = 0
+
+    def sideload(self, sideload, viewset=ProductViewSet, primary=None, **field):
+        field = {"serializer_class": SupplierSerializer, **field}
+        base = self.Serializer if viewset is ProductViewSet else primary
+        serializer_class = type("Sideloadable", (base,), {"related": self.CountingSideloadField(**field)})
+        serializer_class.Meta = base.Meta
+        path = "/product/" if viewset is ProductViewSet else "/category/"
+        with mock.patch.object(viewset, "sideloading_serializer_class", serializer_class):
+            with CaptureQueriesContext(connection) as queries:
+                data = self.get(path, sideload)
+        model = field["serializer_class"].Meta.model
+        self.queries = [q["sql"] for q in queries if f'FROM "{model._meta.db_table}"' in q["sql"]]
+        return self.names(data["related"])
+
+    def test_selection(self):
+        source = ["supplier", "backup_supplier"]
+        for sideload, expected in (
+            ("related", ["Acme", "Initech", "Globex"]),
+            ("related[supplier]", ["Acme", "Initech"]),
+            ("related[backup_supplier]", ["Globex"]),
+            ("related[supplier,backup_supplier]", ["Acme", "Initech", "Globex"]),
+            ("related[supplier, backup_supplier]", ["Acme", "Initech", "Globex"]),
+            # selections add up
+            ("related[supplier],related[backup_supplier]", ["Acme", "Initech", "Globex"]),
+            ("related,related[supplier]", ["Acme", "Initech", "Globex"]),
+            (["related[supplier]", "related[backup_supplier]"], ["Acme", "Initech", "Globex"]),
+        ):
+            with self.subTest(sideload=sideload):
+                self.assertEqual(expected, self.sideload(sideload, source=source))
+
+    def test_foreign_keys_share_one_query(self):
+        self.sideload("related[supplier,backup_supplier]", source=["supplier", "backup_supplier"])
+        self.assertEqual(1, len(self.queries))
+        self.assertEqual(1, self.CountingSideloadField.filtered)
+
+    def test_foreign_keys_at_the_end_of_a_path_share_one_query(self):
+        class Primary(SideLoadableSerializer):
+            categories = CategorySerializer(many=True)
+
+            class Meta:
+                primary = "categories"
+
+        names = self.sideload(
+            "related",
+            viewset=CategoryViewSet,
+            primary=Primary,
+            source=["products__supplier", "products__backup_supplier"],
+        )
+        self.assertEqual(["Acme", "Initech", "Globex"], names)
+        self.assertEqual(1, len(self.queries))
+
+    def test_only_a_source_with_its_own_queryset_is_queried_separately(self):
+        own = Prefetch("backup_supplier", queryset=Supplier.objects.filter(name__startswith="G"))
+        names = self.sideload("related", source={"main": "supplier", "backup": "backup_supplier", "own": own})
+        self.assertEqual(["Acme", "Initech", "Globex"], names)
+        self.assertEqual(2, len(self.queries))
+
+    def test_to_many_relations_are_queried_once_each(self):
+        names = self.sideload("related", source=["partners"], serializer_class=PartnerSerializer)
+        self.assertEqual(["Ann", "Bob"], names)
+        self.assertEqual(1, len([sql for sql in self.queries if "_prefetch_related_val" in sql]))
+
+    def test_nothing_is_queried_without_related_objects(self):
+        Product.objects.update(backup_supplier=None)
+        self.assertEqual([], self.sideload("related[backup_supplier]", source=["supplier", "backup_supplier"]))
+        self.assertEqual([], self.queries)
+
+    def test_source_can_not_be_empty(self):
+        for source in ({}, []):
+            with self.assertRaisesMessage(ValueError, "The source of a SideloadField can not be empty"):
+                SideloadField(SupplierSerializer, source=source)
 
 
 class ViewTestCase(SideloadTestCase):

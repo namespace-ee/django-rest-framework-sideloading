@@ -51,7 +51,7 @@ class SideloadableRelationsMixin:
         return self.request.method == "GET" and getattr(self, "action", None) in (None, "list", "retrieve")
 
     def get_serializer(self, *args, **kwargs):
-        sideload = self.request.query_params.get(self.sideloading_query_param_name)
+        sideload = ",".join(filter(None, self.request.query_params.getlist(self.sideloading_query_param_name)))
         if not (sideload and args and self.is_sideloadable):
             return super().get_serializer(*args, **kwargs)
 
@@ -64,13 +64,19 @@ class SideloadableRelationsMixin:
         )
 
     def get_relations_to_sideload(self, sideload, fields):
-        """Parse `categories,suppliers[main,backup]` into {"categories": None, "suppliers": ["main", "backup"]}."""
+        """
+        Parse `categories,users[created_by,sender]` into {"categories": None, "users": ["created_by", "sender"]}.
+
+        None selects all sources. Selections of the same relation add up.
+        """
         relations = {}
         for param in re.split(r",\s*(?![^\[\]]*\])", sideload):
             name, bracket, keys = param.partition("[")
             if name not in fields:
                 self.fail_sideload(_("'%(name)s' is not one of the available choices.") % {"name": name})
-            relations[name] = self.get_source_keys(name, fields[name], keys.rstrip("]")) if bracket else None
+            selected = self.get_source_keys(name, fields[name], keys.rstrip("]")) if bracket else None
+            previous = relations.get(name, [])
+            relations[name] = None if selected is None or previous is None else previous + selected
         return relations
 
     def get_source_keys(self, name, field, keys):
@@ -78,10 +84,12 @@ class SideloadableRelationsMixin:
             self.fail_sideload(_("'%(name)s' source can not be empty.") % {"name": name})
         if not field.is_multi_source:
             self.fail_sideload(_("'%(name)s' is not a multi source field.") % {"name": name})
-        keys = keys.split(",")
-        invalid = ", ".join(key for key in keys if key not in field.sources)
+        keys = re.split(r",\s*", keys)
+        invalid = [key for key in keys if key not in field.sources]
         if invalid:
-            self.fail_sideload(_("'%(name)s' sources %(keys)s are not defined.") % {"name": name, "keys": invalid})
+            self.fail_sideload(
+                _("'%(name)s' sources %(keys)s are not defined.") % {"name": name, "keys": ", ".join(invalid)}
+            )
         return keys
 
     def fail_sideload(self, message):

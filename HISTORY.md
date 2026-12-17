@@ -8,6 +8,11 @@ and the response stay the same.
 - Add `SideloadField.filter_queryset()` to limit the sideloaded objects by the request
 - Sideloads no longer conflict with the prefetches of the view, and filtering them no longer changes the primary objects
 - The order of the sideloaded objects is now defined: that of the primary objects they are related to
+- Load all selected foreign keys of a multi source field with one query, instead of one for each source
+- Selections of the same field add up: `users[created_by],users[sender]` equals `users[created_by,sender]`, and the
+  `sideload` parameter can be repeated. Only the last one was used before
+- Allow a space after the commas between source keys
+- Document the source selection in the OpenAPI schema, and that the values are separated by commas
 - Document a `SideloadField` as a list of its objects when drf-spectacular is installed
 
 ### Upgrading from 2.x
@@ -15,7 +20,8 @@ and the response stay the same.
 - Replace `SupplierSerializer(source="supplier", many=True)` with `SideloadField(SupplierSerializer, source="supplier")`.
   The primary field stays a serializer with `many=True`
 - Remove `Meta.prefetches`:
-  - the lookup of the sideloaded objects becomes the `source`, and a dict of them stays a dict
+  - the lookup of the sideloaded objects becomes the `source`, and a dict of them stays a dict. A list
+    of lookups is enough when the keys equal the lookups
   - lookups nested under it go to the `queryset`: `["supplier", "supplier__metadata"]` becomes
     `source="supplier", queryset=Supplier.objects.prefetch_related("metadata")`
   - the queryset of a `Prefetch` becomes the `queryset` of the field; `to_attr` is not needed

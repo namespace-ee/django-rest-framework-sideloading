@@ -63,8 +63,9 @@ DRF-sideloading is an extension to provide side-loading functionality of related
 
     - `source` is the lookup from the primary model to the related objects, such as `category` or `products__supplier`.
       It defaults to the field name.
-    - A dict of lookups makes a multi source field. The client can select its sources by key.
-    - `queryset` is where the related objects are loaded from. Use it to filter or order them, and to load what their
+    - Several lookups make a multi source field, whose sources the client can select by key. Use a dict of lookups by key,
+      or a list such as `source=["created_by", "sender"]` when the lookups are their own keys.
+    - `queryset` is where the related objects are loaded from. Use it to filter them, and to load what their
       serializer needs. It defaults to all objects of the serializer's model.
     - A source that needs a queryset of its own is a `Prefetch`:
 
@@ -80,6 +81,9 @@ DRF-sideloading is an extension to provide side-loading functionality of related
 
     Sideloads are loaded separately from the relations of the primary objects. They don't conflict with the prefetches
     of the view's `get_queryset()`, and don't change how the primary objects are serialized.
+
+    All foreign keys of a field are loaded with one query, no matter how many sources are selected. Each to-many relation,
+    and each source with a queryset of its own, takes a query.
 
 4. Limit what is sideloaded:
 
@@ -97,7 +101,7 @@ DRF-sideloading is an extension to provide side-loading functionality of related
         suppliers = VisibleSideloadField(SupplierSerializer, source="primary_supplier")
     ```
 
-    The filter applies to every source of the field. It doesn't apply to the relations that a lookup passes through:
+    The filter is the same for every source of the field. It doesn't apply to the relations that a lookup passes through:
     `products__supplier` also sideloads the suppliers of products that the user may not see.
 
 5. Configure sideloading in ViewSet:
@@ -167,7 +171,11 @@ DRF-sideloading is an extension to provide side-loading functionality of related
 
     ```http
     GET /api/products/?sideload=suppliers[primary]
+    GET /api/products/?sideload=categories,suppliers[primary,secondary]
     ```
+
+    The keys in the brackets are those declared in `source`; any other key is answered with `400`. Selections of the same
+    field add up: `suppliers[primary],suppliers[secondary]` equals `suppliers[primary,secondary]`.
 
 ## Example Project
 

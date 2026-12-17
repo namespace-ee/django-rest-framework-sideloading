@@ -1,4 +1,5 @@
 import importlib.util
+import re
 
 import pytest
 from django.test import override_settings
@@ -40,7 +41,10 @@ def test_sideload_parameter_is_documented():
     sideload = next(p for p in parameters if p["name"] == "sideload")
 
     assert sideload["in"] == "query"
-    assert set(sideload["schema"]["items"]["enum"]) == {
+    # the values are separated by commas: ?sideload=categories,main_suppliers
+    assert sideload["explode"] is False
+    names, selections = sideload["schema"]["items"]["anyOf"]
+    assert set(names["enum"]) == {
         "backup_suppliers",
         "categories",
         "combined_suppliers",
@@ -48,11 +52,20 @@ def test_sideload_parameter_is_documented():
         "metadata",
         "partners",
     }
+    for value, valid in (
+        ("combined_suppliers[suppliers]", True),
+        ("combined_suppliers[suppliers,backup_supplier]", True),
+        ("combined_suppliers[]", False),
+        ("combined_suppliers[suppliers,]", False),
+        ("combined_suppliers[other]", False),
+        ("categories[suppliers]", False),
+    ):
+        assert bool(re.search(selections["pattern"], value)) is valid, value
     examples = {v["summary"]: v["value"] for v in sideload["examples"].values()}
-    assert examples["Regular sideloading"] == "categories,main_suppliers"
-    assert examples["Multi source sideloading for combined_suppliers"] == (
+    assert examples["Regular sideloading"] == ["categories", "main_suppliers"]
+    assert examples["Multi source sideloading for combined_suppliers"] == [
         "combined_suppliers[suppliers,backup_supplier]"
-    )
+    ]
 
 
 @pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
