@@ -124,6 +124,14 @@ class SideloadField(serializers.Field):
                     "the primary objects at once, not of each"
                 )
 
+    def get_primary_model(self, instances):
+        """
+        The model of the primary objects: their serializer's, which some of them may be children of (a polymorphic
+        queryset), or the first one's class.
+        """
+        child = self.parent.fields[self.parent.Meta.primary].child
+        return getattr(getattr(child, "Meta", None), "model", None) or type(instances[0])
+
     def get_filter_backends(self):
         return get_default_filter_backends() if self.filter_backends is None else list(self.filter_backends)
 
@@ -222,8 +230,9 @@ class SideloadField(serializers.Field):
                 return None
         if not all(loads_as_is(queryset) for queryset in querysets) or self.get_queryset_methods_key(source_key):
             return None
-        lookup = query_lookup(type(instances[0]), source)
-        if lookup not in full and not (ALL_FOREIGN_KEYS in full and foreign_key(type(instances[0]), lookup)):
+        model = self.get_primary_model(instances)
+        lookup = query_lookup(model, source)
+        if lookup not in full and not (ALL_FOREIGN_KEYS in full and foreign_key(model, lookup)):
             return None
         if any(path.startswith(lookup + "__") for path in partial):
             return None
@@ -238,7 +247,8 @@ class SideloadField(serializers.Field):
         source's queryset and by the serializer's get_sideload_source_queryset(), with its
         get_<field>_<source key>_queryset().
         """
-        condition = page_condition(instances, query_lookup(type(instances[0]), source))
+        model = self.get_primary_model(instances)
+        condition = page_condition(model, instances, query_lookup(model, source))
         own_queryset = source.queryset if isinstance(source, Prefetch) else None
         if own_queryset is not None or self.get_source_methods(source_key) or overrides(self.parent, SOURCE_HOOK):
             # the source's Prefetch queryset, or the field's declared one with its manager and annotations
@@ -328,15 +338,15 @@ def overrides(serializer, name):
     return getattr(type(serializer), name) is not getattr(SideLoadableSerializer, name)
 
 
-def page_condition(instances, lookup):
+def page_condition(model, instances, lookup):
     """
-    The condition for the objects lookup leads to from the instances. A foreign key's ids are on the instances, so it
-    needs no query; any other lookup (nested, reverse, many-to-many) is a subquery from the instances' primary keys,
-    so the objects on the way to the end of the path are never loaded.
+    The condition for the objects lookup leads to from the instances, of the model. A foreign key's ids are on the
+    instances, so it needs no query; any other lookup (nested, reverse, many-to-many) is a subquery from the instances'
+    primary keys, so the objects on the way to the end of the path are never loaded. So is a foreign key the instances
+    were loaded without, only() or defer(): reading it would cost a query for each.
     """
-    model = type(instances[0])
     field = foreign_key(model, lookup)
-    if field is not None:
+    if field is not None and all(field.attname in instance.__dict__ for instance in instances):
         ids = {getattr(instance, field.attname) for instance in instances} - {None}
         # a foreign key holds its target's primary key, or with to_field another field's value
         target = "pk" if field.target_field.primary_key else field.target_field.name
@@ -426,13 +436,14 @@ def cached_objects(instances, lookup):
                 if key not in cache:
                     return None
                 found.extend(cache[key])
-            elif getattr(field, "attname", None) and getattr(instance, field.attname) is None:
-                continue
             elif field.is_cached(instance):
                 # a missing reverse one-to-one is cached as None, and reading it would raise
                 value = field.get_cached_value(instance)
                 if value is not None:
                     found.append(value)
+            elif getattr(field, "attname", None) and instance.__dict__.get(field.attname, ...) is None:
+                # a foreign key without a value, read without loading a deferred one
+                continue
             else:
                 return None
         instances = list({obj.pk: obj for obj in found}.values())

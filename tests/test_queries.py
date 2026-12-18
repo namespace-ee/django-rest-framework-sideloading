@@ -372,7 +372,6 @@ def test_a_reverse_relation_by_its_accessor_name(api, data):
     assert queried == view_queries
 
 
-@pytest.mark.xfail(strict=True, reason="round 2 B8")
 def test_primary_objects_of_several_classes(data):
     from django.test import RequestFactory
 
@@ -393,7 +392,6 @@ def test_primary_objects_of_several_classes(data):
     assert names(serializer.data["products"]) == {"Product1", "Product2", "Product3", "Product4"}
 
 
-@pytest.mark.xfail(strict=True, reason="round 2 B8")
 def test_a_deferred_foreign_key_costs_no_query_per_object(api, data):
     _, queried = get(api, "categories", REUSABLE, queryset=Product.objects.only("name"))
     assert queried == ["tests_product", "tests_category"]
