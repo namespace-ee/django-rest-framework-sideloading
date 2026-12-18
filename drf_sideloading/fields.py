@@ -2,7 +2,7 @@ import operator
 from functools import reduce
 
 from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
-from django.db.models import ForeignKey, Manager, Prefetch, Q, prefetch_related_objects
+from django.db.models import ForeignKey, Prefetch, Q, prefetch_related_objects
 from rest_framework import serializers
 
 from drf_sideloading.filters import filter_queryset
@@ -28,7 +28,9 @@ class SideloadField(serializers.Field):
     get_<field>_queryset(queryset), called for each request (see SideLoadableSerializer.get_sideload_queryset()).
 
     Each selected source is loaded with a query of its own, after the page of primary objects, with the filter
-    backends inside that query. The primary objects' relations are left as they are. A source object declared once
+    backends inside that query: a foreign key from the ids on the page, any other lookup with a subquery from the
+    page, so the objects on the way to the end of a nested lookup aren't loaded. The primary objects are left as they
+    are. A source object declared once
     and given to several fields is loaded once per response.
     """
 
@@ -96,7 +98,7 @@ class SideloadField(serializers.Field):
         loaded = self.parent.loaded_sources
         if key not in loaded:
             queryset = self.get_source_queryset(source, source_key)
-            loaded[key] = load_related(instances, lookup_of(source), queryset, to_attr=f"_sideload_{len(loaded)}")
+            loaded[key] = list(queryset.filter(page_condition(instances, lookup_of(source))))
         return loaded[key]
 
     def load_foreign_keys(self, instances, selected):
@@ -162,24 +164,18 @@ class SideloadField(serializers.Field):
         return self.serializer_class(value, many=True, context=self.context).data
 
 
-def load_related(instances, lookup, queryset, to_attr):
+def page_condition(instances, lookup):
     """
-    The distinct objects that lookup leads to from the instances, loaded from queryset.
-
-    A foreign key of the instances needs no query to find them: the ids are on the instances. Any other lookup is
-    prefetched into to_attr of the objects at the end of its path, so that the relation itself is left alone; the
-    relations on the way to it are prefetched as they are.
+    The condition for the objects lookup leads to from the instances. A foreign key's ids are on the instances, so it
+    needs no query; any other lookup (nested, reverse, many-to-many) is a subquery from the instances' primary keys,
+    so the objects on the way to the end of the path are never loaded.
     """
-    field = foreign_key(type(instances[0]), lookup)
+    model = type(instances[0])
+    field = foreign_key(model, lookup)
     if field is not None:
         ids = {getattr(instance, field.attname) for instance in instances} - {None}
-        return list(queryset.filter(**{f"{field.target_field.name}__in": ids})) if ids else []
-    prefetch_related_objects(instances, Prefetch(lookup, queryset=queryset, to_attr=to_attr))
-    *path, _ = lookup.split("__")
-    objects = {}
-    for obj in follow(instances, [*path, to_attr]):
-        objects.setdefault(obj.pk, obj)
-    return list(objects.values())
+        return Q(**{f"{field.target_field.name}__in": ids})
+    return Q(pk__in=model._base_manager.filter(pk__in=[instance.pk for instance in instances]).values(lookup))
 
 
 def lookup_of(source):
@@ -195,19 +191,3 @@ def foreign_key(model, lookup):
     except FieldDoesNotExist:
         return None
     return field if isinstance(field, ForeignKey) else None
-
-
-def follow(instances, path):
-    """The objects at the end of a path of attributes: related objects, prefetched managers or lists."""
-    for name in path:
-        found = []
-        for instance in instances:
-            value = getattr(instance, name, None)
-            if isinstance(value, Manager):
-                found.extend(value.all())
-            elif isinstance(value, (list, tuple)):
-                found.extend(value)
-            elif value is not None:
-                found.append(value)
-        instances = found
-    return instances
