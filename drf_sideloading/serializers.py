@@ -22,6 +22,10 @@ class SideLoadableSerializer(serializers.Serializer):
     Its instance is the primary objects, e.g. a page of them.
     """
 
+    # Like a serializer with many=True, it renders many objects. DRF's browsable API reads this: it then doesn't check
+    # object permissions on the primary objects, or fill its edit forms with them.
+    many = True
+
     def __init__(self, instance=None, data=empty, relations_to_sideload=None, loaded_lookups=None, **kwargs):
         # {name of a requested sideload: its selected source keys, or None for all of them}
         self.relations_to_sideload = relations_to_sideload or {}
