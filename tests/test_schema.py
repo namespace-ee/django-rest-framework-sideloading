@@ -37,14 +37,8 @@ def test_sideload_parameter_is_documented():
     sideload = next(p for p in parameters if p["name"] == "sideload")
 
     assert sideload["in"] == "query"
-    assert set(sideload["schema"]["items"]["enum"]) == {
-        "backup_suppliers",
-        "categories",
-        "combined_suppliers",
-        "main_suppliers",
-        "metadata",
-        "partners",
-    }
+    for name in ("backup_suppliers", "categories", "combined_suppliers", "main_suppliers", "metadata", "partners"):
+        assert f"`{name}`" in sideload["description"]
     examples = {v["summary"]: v["value"] for v in sideload["examples"].values()}
     assert examples["Regular sideloading"] == "categories,main_suppliers"
     assert examples["Multi source sideloading for combined_suppliers"] == (
@@ -169,19 +163,6 @@ def test_sideloaded_responses_can_be_described():
 
 
 @pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
-@override_settings(REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema"})
-def test_the_sideloads_are_one_comma_separated_value():
-    from tests.viewsets import ListOnlyProductViewSet
-
-    sideload = next(
-        p for p in schema_of(ListOnlyProductViewSet)["/product/"]["get"]["parameters"] if p["name"] == "sideload"
-    )
-    # ?sideload=categories,partners, not ?sideload=categories&sideload=partners
-    assert sideload["style"] == "form"
-    assert sideload["explode"] is False
-
-
-@pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
 @override_settings(
     REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema"},
     DRF_SIDELOADING={"SCHEMA_INCLUDE_SIDELOADED_RESPONSES": True},
@@ -199,7 +180,6 @@ def test_the_sideloaded_response_component_is_named_as_drf_spectacular_names_ser
     assert response_schema(paths, "/product/")["oneOf"][1] == {"$ref": "#/components/schemas/ProductsWithRelations"}
 
 
-@pytest.mark.xfail(strict=True, reason="round 2 B6")
 @pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
 @override_settings(REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema"})
 def test_the_sideload_parameter_is_one_string_with_its_choices_described():

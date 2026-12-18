@@ -51,23 +51,26 @@ class SideloadingAutoSchema(AutoSchema):
                         request_only=True,
                     )
                 )
+        multi_source = [
+            f"`{name}[{','.join(field.sources)}]`" for name, field in fields.items() if field.is_multi_source
+        ]
+        description = _(
+            "Related objects to include in the response, each under its own key next to the primary objects: a "
+            "comma-separated list of %(names)s."
+        ) % {"names": ", ".join(f"`{name}`" for name in fields)}
+        if multi_source:
+            description += " " + _(
+                "A multi-source sideload can be limited to some of its sources, in square brackets after its name: "
+                "%(selections)s. Without the brackets all its sources are included."
+            ) % {"selections": ", ".join(multi_source)}
         return [
             *parameters,
             OpenApiParameter(
                 name=self.view.sideloading_query_param_name,
+                # one string, as the brackets of a multi-source sideload may hold commas: categories,suppliers[a,b]
                 type=OpenApiTypes.STR,
                 location=OpenApiParameter.QUERY,
-                many=True,
-                # one comma-separated value: ?sideload=categories,partners
-                style="form",
-                explode=False,
-                description=_(
-                    "Related objects to include in the response, each under its own key next to the primary objects. "
-                    "A multi-source sideload can be limited to some of its sources, in square brackets after its "
-                    "name; the example for each multi-source sideload lists all its sources. Without the brackets "
-                    "all its sources are included."
-                ),
-                enum=list(fields),
+                description=description,
                 examples=examples,
             ),
         ]
