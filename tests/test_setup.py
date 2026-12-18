@@ -164,7 +164,6 @@ def test_a_2x_sideloading_serializer_chosen_per_request_gets_the_upgrade_message
                 api.get(reverse("product-list"), {"sideload": sideload})
 
 
-@pytest.mark.xfail(strict=True, reason="round 2 B3")
 def test_a_field_queryset_must_be_of_the_model_or_a_child_and_not_sliced():
     message = refused(
         sideloads(pp=SideloadField(named(PreferredPartner), source="partners", queryset=Partner.objects.all()))
@@ -176,7 +175,6 @@ def test_a_field_queryset_must_be_of_the_model_or_a_child_and_not_sliced():
     view_with(sideloads(partners=SideloadField(named(Partner), queryset=PreferredPartner.objects.all())))()
 
 
-@pytest.mark.xfail(strict=True, reason="round 2 B3")
 def test_a_manager_is_taken_as_its_queryset(api, data):
     from unittest import mock
 

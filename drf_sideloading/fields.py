@@ -2,7 +2,15 @@ import operator
 from functools import reduce
 
 from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
-from django.db.models import BooleanField, ExpressionWrapper, ForeignKey, Prefetch, Q, prefetch_related_objects
+from django.db.models import (
+    BooleanField,
+    ExpressionWrapper,
+    ForeignKey,
+    Manager,
+    Prefetch,
+    Q,
+    prefetch_related_objects,
+)
 from rest_framework import serializers
 
 from drf_sideloading.filters import filter_queryset
@@ -47,7 +55,8 @@ class SideloadField(serializers.Field):
         super().__init__(**kwargs)
         self.serializer_class = serializer_class
         self.lookups = source
-        self.queryset = queryset
+        # a manager, Partner.objects, stands for its queryset
+        self.queryset = queryset.all() if isinstance(queryset, Manager) else queryset
         if filter_backends is not None:
             self.filter_backends = list(filter_backends)
 
@@ -84,10 +93,13 @@ class SideloadField(serializers.Field):
         model or sliced ones.
         """
         model = self.model
-        if self.queryset is not None and not same_objects(self.queryset.model, model):
+        # its objects are what the serializer renders: of its model, or of a child of it
+        if self.queryset is not None and not issubclass(self.queryset.model, model):
             raise ImproperlyConfigured(
                 f"{where}: its queryset is of {self.queryset.model.__name__}, not of {model.__name__}"
             )
+        if self.queryset is not None and self.queryset.query.is_sliced:
+            raise ImproperlyConfigured(f"{where}: its queryset can't be sliced: it is filtered by the page's relations")
         for source in (self.lookups if self.is_multi_source else {None: self.lookups or name}).values():
             lookup = lookup_of(source)
             related = model_at(primary_model, lookup)
