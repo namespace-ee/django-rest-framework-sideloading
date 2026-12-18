@@ -45,8 +45,6 @@ Issues = "https://github.com/namespace-ee/django-rest-framework-sideloading/issu
 [dependency-groups]
 dev = [
     "bump-my-version",
-    # to test conflicts with filtering
-    "django-filter",
     "pytest",
     "pytest-django",
     "ruff",

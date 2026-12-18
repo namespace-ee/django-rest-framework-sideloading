@@ -242,9 +242,9 @@ def test_a_view_with_only_one_of_list_and_retrieve(api, data):
     assert list(response.json()) == ["products", "categories"]
     assert api.get(f"/productlistonly/{data.products[0].pk}/", {"sideload": "categories"}).status_code == 404
 
-    response = api.get(reverse("productretreiveonly-detail", args=[data.products[0].pk]), {"sideload": "categories"})
+    response = api.get(reverse("productretrieveonly-detail", args=[data.products[0].pk]), {"sideload": "categories"})
     assert list(response.json()) == ["products", "categories"]
-    assert api.get("/productretreiveonly/", {"sideload": "categories"}).status_code == 404
+    assert api.get("/productretrieveonly/", {"sideload": "categories"}).status_code == 404
 
 
 def test_the_mixin_after_the_drf_classes_doesnt_sideload(api, data):
@@ -318,7 +318,7 @@ def test_a_get_object_returning_none(api, data):
     with mock.patch.object(ProductViewSet, "get_object", lambda self: None):
         plain = api.get(path)
         sideloaded = api.get(path, {"sideload": "categories"})
-    assert sideloaded.status_code == plain.status_code
+    assert plain.status_code == sideloaded.status_code == status.HTTP_200_OK
 
 
 def test_head_reads_the_sideload_parameter_as_get_does(api, data):

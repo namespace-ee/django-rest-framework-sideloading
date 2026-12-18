@@ -16,6 +16,10 @@ def tables(queries):
     return found
 
 
+# a multi-source sideload of both suppliers of a product
+BOTH = {"main": "supplier", "backup": "backup_supplier"}
+
+
 def name_serializer(model, *fields):
     """A ModelSerializer of the model rendering its name, and the given fields."""
     from rest_framework import serializers

@@ -10,6 +10,7 @@ from drf_sideloading.mixins import SideloadableRelationsMixin
 from drf_sideloading.serializers import SideloadableSerializer
 from tests.models import Partner, PartnerProxy, PreferredPartner, Product, Supplier
 from tests.serializers import CategorySerializer, ProductSerializer
+from tests.utils import name_serializer
 
 
 def view_with(sideloading_serializer_class, **attrs):
@@ -35,7 +36,7 @@ def test_a_valid_setup():
     view_with(sideloads(categories=SideloadField(CategorySerializer, source="category")))()
 
 
-def test_the_primary_field_must_be_named():
+def test_the_primary_field_must_be_name_serializer():
     assert "Meta.primary" in refused(sideloads(meta=False))
     assert "Meta.primary" in refused(sideloads(meta={"ordering": []}))
     assert "'items' is not one of its fields" in refused(sideloads(meta={"primary": "items"}))
@@ -90,15 +91,12 @@ def test_a_sideloadable_serializer_with_many_is_refused():
         sideloads(categories=SideloadField(CategorySerializer, source="category"))([], many=True)
 
 
-def named(model, *fields):
-    meta = type("Meta", (), {"model": model, "fields": ["name", *fields]})
-    return type(f"{model.__name__}Serializer", (serializers.ModelSerializer,), {"Meta": meta})
-
-
 def test_a_source_must_lead_to_the_serializers_model():
     message = refused(sideloads(categories=SideloadField(CategorySerializer, source="supplier")))
     assert "Sideloads.categories: its source 'supplier' leads to Supplier, not to Category" in message
-    message = refused(sideloads(suppliers=SideloadField(named(Supplier), source={"main": "supplier", "b": "category"})))
+    message = refused(
+        sideloads(suppliers=SideloadField(name_serializer(Supplier), source={"main": "supplier", "b": "category"}))
+    )
     assert "Sideloads.suppliers: its source 'category' leads to Category, not to Supplier" in message
 
 
@@ -110,8 +108,8 @@ def test_a_misspelled_source_is_refused():
 
 
 def test_a_parent_child_or_proxy_model_of_the_source_is_accepted():
-    view_with(sideloads(preferred=SideloadField(named(PreferredPartner), source="partners")))()
-    view_with(sideloads(proxies=SideloadField(named(PartnerProxy), source="partners")))()
+    view_with(sideloads(preferred=SideloadField(name_serializer(PreferredPartner), source="partners")))()
+    view_with(sideloads(proxies=SideloadField(name_serializer(PartnerProxy), source="partners")))()
 
 
 def test_the_querysets_must_be_of_the_serializers_model():
@@ -124,7 +122,7 @@ def test_the_querysets_must_be_of_the_serializers_model():
 
 
 def test_a_sliced_prefetch_source_is_refused():
-    field = SideloadField(named(Partner), source=Prefetch("partners", queryset=Partner.objects.all()[:2]))
+    field = SideloadField(name_serializer(Partner), source=Prefetch("partners", queryset=Partner.objects.all()[:2]))
     assert "can't be sliced" in refused(sideloads(partners=field))
 
 
@@ -132,8 +130,8 @@ def test_method_names_that_collide_are_refused():
     both = {"main": "supplier", "backup": "backup_supplier"}
     message = refused(
         sideloads(
-            suppliers=SideloadField(named(Supplier), source=both),
-            suppliers_main=SideloadField(named(Supplier), source="supplier"),
+            suppliers=SideloadField(name_serializer(Supplier), source=both),
+            suppliers_main=SideloadField(name_serializer(Supplier), source="supplier"),
         )
     )
     assert "get_suppliers_main_queryset() would narrow both Sideloads.suppliers_main and the source 'main'" in message
@@ -166,13 +164,17 @@ def test_a_2x_sideloading_serializer_chosen_per_request_gets_the_upgrade_message
 
 def test_a_field_queryset_must_be_of_the_model_or_a_child_and_not_sliced():
     message = refused(
-        sideloads(pp=SideloadField(named(PreferredPartner), source="partners", queryset=Partner.objects.all()))
+        sideloads(
+            pp=SideloadField(name_serializer(PreferredPartner), source="partners", queryset=Partner.objects.all())
+        )
     )
     assert "Sideloads.pp: its queryset is of Partner, not of PreferredPartner" in message
-    message = refused(sideloads(partners=SideloadField(named(Partner), queryset=Partner.objects.order_by("pk")[:2])))
+    message = refused(
+        sideloads(partners=SideloadField(name_serializer(Partner), queryset=Partner.objects.order_by("pk")[:2]))
+    )
     assert "Sideloads.partners: its queryset can't be sliced" in message
     # a child's queryset gives the parent's serializer children, which it can render
-    view_with(sideloads(partners=SideloadField(named(Partner), queryset=PreferredPartner.objects.all())))()
+    view_with(sideloads(partners=SideloadField(name_serializer(Partner), queryset=PreferredPartner.objects.all())))()
 
 
 def test_a_manager_is_taken_as_its_queryset(api, data):
@@ -182,7 +184,7 @@ def test_a_manager_is_taken_as_its_queryset(api, data):
 
     from tests.viewsets import ProductViewSet
 
-    serializer_class = sideloads(partners=SideloadField(named(Partner), queryset=Partner.objects))
+    serializer_class = sideloads(partners=SideloadField(name_serializer(Partner), queryset=Partner.objects))
     with mock.patch.object(ProductViewSet, "sideloading_serializer_class", serializer_class):
         response = api.get(reverse("product-list"), {"sideload": "partners"})
     assert len(response.json()["partners"]) == 4

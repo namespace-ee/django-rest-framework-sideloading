@@ -1,5 +1,6 @@
 """What a sideload costs: one query, sources shared between fields, and what the view already loaded reused."""
 
+from contextlib import ExitStack
 from unittest import mock
 
 import pytest
@@ -26,16 +27,8 @@ from tests.models import (
 )
 from tests.serializers import PartnerSerializer, ProductMetadataSerializer, SupplierSerializer
 from tests.serializers import suppliers as supplier_queryset
-from tests.utils import names, tables
+from tests.utils import BOTH, name_serializer, names, tables
 from tests.viewsets import CategoryViewSet, ProductViewSet
-
-BOTH = {"main": "supplier", "backup": "backup_supplier"}
-
-
-def name_serializer(model, *extra):
-    meta = type("Meta", (), {"model": model, "fields": ["name", *extra]})
-    return type(f"{model.__name__}NameSerializer", (serializers.ModelSerializer,), {"Meta": meta})
-
 
 ProductName, CategoryName, SupplierName = name_serializer(Product), name_serializer(Category), name_serializer(Supplier)
 
@@ -48,15 +41,14 @@ def get(api, sideload, fields, view=ProductViewSet, queryset=None, pk=None, **pa
     model = view.queryset.model
     primary = f"{model.__name__.lower()}s" if model is Product else "categories"
     attrs = {primary: name_serializer(model)(many=True), "Meta": type("Meta", (), {"primary": primary}), **fields}
-    patches = [
-        mock.patch.object(view, "sideloading_serializer_class", type("Sideloads", (SideloadableSerializer,), attrs))
-    ]
-    patches.append(mock.patch.object(view, "serializer_class", name_serializer(model)))
-    if queryset is not None:
-        patches.append(mock.patch.object(view, "queryset", queryset))
     basename = model.__name__.lower()
     path = reverse(f"{basename}-list") if pk is None else reverse(f"{basename}-detail", args=[pk])
-    with patches[0], patches[1], patches[2] if len(patches) > 2 else mock.MagicMock():
+    with ExitStack() as patches:
+        sideloads = type("Sideloads", (SideloadableSerializer,), attrs)
+        patches.enter_context(mock.patch.object(view, "sideloading_serializer_class", sideloads))
+        patches.enter_context(mock.patch.object(view, "serializer_class", name_serializer(model)))
+        if queryset is not None:
+            patches.enter_context(mock.patch.object(view, "queryset", queryset))
         with CaptureQueriesContext(connection) as queries:
             response = api.get(path, {"sideload": sideload, **params} if sideload else params)
     assert response.status_code == 200, response.json()
@@ -221,7 +213,8 @@ def test_a_sideload_that_narrows_isnt_reused(api, data):
     }
     for name, field in narrowing.items():
         body, queried = get(api, name, {name: field}, queryset=LOADED)
-        assert queried == [*view_queries, queried[-1]] and queried[-1] in ("tests_partner", "tests_supplier"), name
+        table = "tests_supplier" if name == "select_related" else "tests_partner"
+        assert queried == [*view_queries, table], name
     assert names(get(api, "filtered", narrowing, queryset=LOADED)[0]["filtered"]) == {
         "Partner2",
         "Partner3",

@@ -27,20 +27,15 @@ class ProductViewSet(SideloadableRelationsMixin, OtherMixin, viewsets.ModelViewS
     serializer_class = ProductSerializer
     sideloading_serializer_class = ProductSideloadableSerializer
     versioning_class = versioning.AcceptHeaderVersioning
-    filter_backends = [
-        filters.SearchFilter,
-        # django_filters.rest_framework.DjangoFilterBackend,
-    ]
+    filter_backends = [filters.SearchFilter]
     search_fields = ["name"]
 
-    # filter_fields = ["confirmed"]
-
     def get_serializer_class(self):
-        # if no super is called sideloading should still work
+        # without calling super(): sideloading doesn't rely on it
         return self.serializer_class
 
     def get_sideloading_serializer_class(self, request=None):
-        # if no super is called sideloading should still work
+        # a sideloading serializer per API version
         if self.request.version == "2.0.0":
             return NewProductSideloadableSerializer
         return super().get_sideloading_serializer_class(request=request)
@@ -62,7 +57,7 @@ class ListOnlyProductViewSet(SideloadableRelationsMixin, OtherMixin, ListModelMi
     sideloading_serializer_class = ProductSideloadableSerializer
 
 
-class RetreiveOnlyProductViewSet(SideloadableRelationsMixin, OtherMixin, RetrieveModelMixin, GenericViewSet):
+class RetrieveOnlyProductViewSet(SideloadableRelationsMixin, OtherMixin, RetrieveModelMixin, GenericViewSet):
     queryset = Product.objects.all()
     serializer_class = ProductSerializer
     sideloading_serializer_class = ProductSideloadableSerializer

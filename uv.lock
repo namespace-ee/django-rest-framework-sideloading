@@ -134,19 +134,6 @@ wheels = [
 ]
 
 [[package]]
-name = "django-filter"
-version = "26.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "django", version = "5.2.17", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "django", version = "6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/cb/3e/563965173d4cbb5fc308087e7b3d11a115b7b67273d093622480b1e31f78/django_filter-26.1.tar.gz", hash = "sha256:66ea04031b068c77c86e1ac26ced7a3f8f13ce797f5795751707e3deefc58054", size = 144299, upload-time = "2026-07-11T09:27:02.767Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/1f/01/afffed1e3c4540fb75bf550a18b6176a9f6371b5f3e52b69a28995b6480c/django_filter-26.1-py3-none-any.whl", hash = "sha256:7d98ef2899218e6242619b532cb1b95af14e09dfcf74844aecb550ad27b59ff2", size = 94069, upload-time = "2026-07-11T09:27:01.012Z" },
-]
-
-[[package]]
 name = "djangorestframework"
 version = "3.18.0"
 source = { registry = "https://pypi.org/simple" }
@@ -177,7 +164,6 @@ spectacular = [
 [package.dev-dependencies]
 dev = [
     { name = "bump-my-version" },
-    { name = "django-filter" },
     { name = "pytest" },
     { name = "pytest-django" },
     { name = "ruff" },
@@ -194,7 +180,6 @@ provides-extras = ["spectacular"]
 [package.metadata.requires-dev]
 dev = [
     { name = "bump-my-version" },
-    { name = "django-filter" },
     { name = "pytest" },
     { name = "pytest-django" },
     { name = "ruff" },

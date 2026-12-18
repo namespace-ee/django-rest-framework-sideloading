@@ -15,10 +15,8 @@ from drf_sideloading.serializers import SideloadableSerializer
 from tests.models import Partner, Supplier, Tag
 from tests.serializers import PartnerSerializer, ProductSerializer, SupplierSerializer
 from tests.serializers import suppliers as supplier_queryset
-from tests.utils import name_serializer, names, tables
+from tests.utils import BOTH, name_serializer, names, tables
 from tests.viewsets import ProductViewSet
-
-BOTH = {"main": "supplier", "backup": "backup_supplier"}
 
 
 class HideSuppliers(BaseSideloadFilter):
