@@ -14,3 +14,11 @@ def tables(queries):
                 found.append(sql[position + 7 : sql.index('"', position + 7)])
                 break
     return found
+
+
+def name_serializer(model, *fields):
+    """A ModelSerializer of the model rendering its name, and the given fields."""
+    from rest_framework import serializers
+
+    meta = type("Meta", (), {"model": model, "fields": ["name", *fields]})
+    return type(f"{model.__name__}NameSerializer", (serializers.ModelSerializer,), {"Meta": meta})

@@ -15,6 +15,7 @@ from drf_sideloading.serializers import SideLoadableSerializer
 from tests.models import (
     Brand,
     Category,
+    Note,
     Partner,
     PartnerProxy,
     PreferredPartner,
@@ -353,3 +354,98 @@ def test_objects_with_deferred_fields_arent_reused(api, data):
     queryset = Product.objects.select_related("supplier").only("name", "supplier__id")
     _, queried = get(api, "suppliers", REUSABLE, queryset=queryset)
     assert queried.count("tests_supplier") == 1
+
+
+@pytest.mark.xfail(strict=True, reason="round 2 B7")
+def test_a_reverse_relation_by_its_accessor_name(api, data):
+    Note.objects.create(name="Note1", product=data.products[0])
+    Note.objects.create(name="Note2", product=data.products[1])
+    notes = name_serializer(Note)
+    for source in ("note_set", "note"):
+        body, queried = get(api, "notes", {"notes": SideloadField(notes, source=source)})
+        assert names(body["notes"]) == {"Note1", "Note2"}
+        assert queried == ["tests_product", "tests_note"]
+    # what the view prefetched by its accessor name is reused
+    queryset = Product.objects.prefetch_related("note_set")
+    _, view_queries = get(api, None, {}, queryset=queryset)
+    body, queried = get(api, "notes", {"notes": SideloadField(notes, source="note_set")}, queryset=queryset)
+    assert names(body["notes"]) == {"Note1", "Note2"}
+    assert queried == view_queries
+
+
+@pytest.mark.xfail(strict=True, reason="round 2 B8")
+def test_primary_objects_of_several_classes(data):
+    from django.test import RequestFactory
+
+    preferred = PreferredPartner.objects.create(name="Preferred", discount=1)
+    data.products[3].partners.add(preferred)
+
+    class Sideloads(SideLoadableSerializer):
+        partners = name_serializer(Partner)(many=True)
+        products = SideloadField(ProductName)
+
+        class Meta:
+            primary = "partners"
+
+    # the child first, as a polymorphic queryset may give it
+    partners = [preferred, *Partner.objects.exclude(pk=preferred.pk).order_by("pk")]
+    request = RequestFactory().get("/")
+    serializer = Sideloads(partners, relations_to_sideload={"products": None}, context={"request": request})
+    assert names(serializer.data["products"]) == {"Product1", "Product2", "Product3", "Product4"}
+
+
+@pytest.mark.xfail(strict=True, reason="round 2 B8")
+def test_a_deferred_foreign_key_costs_no_query_per_object(api, data):
+    _, queried = get(api, "categories", REUSABLE, queryset=Product.objects.only("name"))
+    assert queried == ["tests_product", "tests_category"]
+
+
+@pytest.mark.xfail(strict=True, reason="round 2 B8")
+def test_a_field_querysets_prefetch_to_an_attribute_applies_to_reused_objects(api, data):
+    class PartnerWithSelected(serializers.ModelSerializer):
+        selected = serializers.SerializerMethodField()
+
+        class Meta:
+            model = Partner
+            fields = ["name", "selected"]
+
+        def get_selected(self, partner):
+            return sorted(product.name for product in partner.selected)
+
+    first = Prefetch("products", queryset=Product.objects.filter(name="Product1"), to_attr="selected")
+    field = SideloadField(PartnerWithSelected, source="partners", queryset=Partner.objects.prefetch_related(first))
+    second = Prefetch("partners__products", queryset=Product.objects.filter(name="Product2"), to_attr="selected")
+    body, _ = get(api, "partners", {"partners": field}, queryset=Product.objects.prefetch_related(second))
+    assert {partner["name"]: partner["selected"] for partner in body["partners"]} == {
+        "Partner1": ["Product1"],
+        "Partner2": ["Product1"],
+        "Partner3": [],
+        "Partner4": ["Product1"],
+    }
+
+
+@pytest.mark.xfail(strict=True, reason="round 2 P1")
+def test_reverse_many_to_many_and_nested_sources_are_a_query_each(api, data):
+    # sources whose ids aren't on the page: a query each, so that each can use an index
+    nested = {"main": "products__supplier", "backup": "products__backup_supplier"}
+    body, queried = get(
+        api, "suppliers", {"suppliers": SideloadField(SupplierName, source=nested)}, view=CategoryViewSet
+    )
+    assert queried == ["tests_category", "tests_supplier", "tests_supplier"]
+    assert names(body["suppliers"]) == {"Supplier1", "Supplier2", "Supplier3", "Supplier4"}
+    # the foreign keys of a sideload are still one query, and the other sources one each
+    mixed = {"main": "supplier", "backup": "backup_supplier", "of_category": "category__products__supplier"}
+    body, queried = get(api, "suppliers", {"suppliers": SideloadField(SupplierName, source=mixed)}, search="Product1")
+    assert queried == ["tests_product", "tests_supplier", "tests_supplier"]
+    assert names(body["suppliers"]) == {"Supplier1", "Supplier2", "Supplier3", "Supplier4"}
+
+
+@pytest.mark.xfail(strict=True, reason="round 2 P3")
+def test_a_narrowed_source_is_narrowed_within_the_page(api, data):
+    narrowed = Prefetch("supplier", queryset=Supplier.objects.exclude(name="Supplier2"))
+    field = SideloadField(SupplierName, source=narrowed)
+    with CaptureQueriesContext(connection) as queries:
+        body, _ = get(api, "suppliers", {"suppliers": field})
+    assert names(body["suppliers"]) == {"Supplier1", "Supplier3", "Supplier4"}
+    # the page's ids limit the narrowing subquery too, so the database needn't run it on all the objects
+    assert queries.captured_queries[-1]["sql"].count("IN (1, 2, 3, 4)") == 2

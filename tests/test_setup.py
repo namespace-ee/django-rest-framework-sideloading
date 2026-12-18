@@ -162,3 +162,79 @@ def test_a_2x_sideloading_serializer_chosen_per_request_gets_the_upgrade_message
         with mock.patch.object(ProductViewSet, "get_sideloading_serializer_class", lambda self, request=None: old):
             with pytest.raises(ImproperlyConfigured, match="since drf-sideloading 3.0 a sideload is a SideloadField"):
                 api.get(reverse("product-list"), {"sideload": sideload})
+
+
+@pytest.mark.xfail(strict=True, reason="round 2 B3")
+def test_a_field_queryset_must_be_of_the_model_or_a_child_and_not_sliced():
+    message = refused(
+        sideloads(pp=SideloadField(named(PreferredPartner), source="partners", queryset=Partner.objects.all()))
+    )
+    assert "Sideloads.pp: its queryset is of Partner, not of PreferredPartner" in message
+    message = refused(sideloads(partners=SideloadField(named(Partner), queryset=Partner.objects.order_by("pk")[:2])))
+    assert "Sideloads.partners: its queryset can't be sliced" in message
+    # a child's queryset gives the parent's serializer children, which it can render
+    view_with(sideloads(partners=SideloadField(named(Partner), queryset=PreferredPartner.objects.all())))()
+
+
+@pytest.mark.xfail(strict=True, reason="round 2 B3")
+def test_a_manager_is_taken_as_its_queryset(api, data):
+    from unittest import mock
+
+    from django.urls import reverse
+
+    from tests.viewsets import ProductViewSet
+
+    serializer_class = sideloads(partners=SideloadField(named(Partner), queryset=Partner.objects))
+    with mock.patch.object(ProductViewSet, "sideloading_serializer_class", serializer_class):
+        response = api.get(reverse("product-list"), {"sideload": "partners"})
+    assert len(response.json()["partners"]) == 4
+
+
+@pytest.mark.xfail(strict=True, reason="round 2 B5")
+def test_methods_of_other_mixins_are_not_taken_for_2x_ones():
+    class Other:
+        def initialize_serializer(self):
+            pass
+
+        def filter_related_objects(self):
+            pass
+
+        def get_source_from_prefetch(self):
+            pass
+
+    sideloading = sideloads(categories=SideloadField(CategorySerializer, source="category"))
+    attrs = {"queryset": Product.objects.all(), "serializer_class": ProductSerializer}
+    view = type("View", (SideloadableRelationsMixin, Other, viewsets.ReadOnlyModelViewSet), attrs)
+    view.sideloading_serializer_class = sideloading
+    view()
+
+
+@pytest.mark.xfail(strict=True, reason="round 2 B8")
+def test_an_unknown_setting_is_refused(api, data):
+    from django.test import override_settings
+    from django.urls import reverse
+
+    with override_settings(DRF_SIDELOADING={"DEFAULT_FILTER_BACKEND": []}):
+        with pytest.raises(ImproperlyConfigured, match="DEFAULT_FILTER_BACKEND"):
+            api.get(reverse("product-list"), {"sideload": "categories"})
+
+
+@pytest.mark.xfail(strict=True, reason="round 2 P5")
+def test_a_setup_is_checked_once(api, data):
+    from unittest import mock
+
+    from django.urls import reverse
+
+    from tests.viewsets import ProductViewSet
+
+    serializer_class = sideloads(categories=SideloadField(CategorySerializer, source="category"))
+    with (
+        mock.patch.object(ProductViewSet, "sideloading_serializer_class", serializer_class),
+        mock.patch.object(
+            SideloadField, "check_sources", autospec=True, side_effect=SideloadField.check_sources
+        ) as checks,
+    ):
+        for _ in range(3):
+            api.get(reverse("product-list"), {"sideload": "categories"})
+            api.get(reverse("product-list"))
+    assert checks.call_count == 1

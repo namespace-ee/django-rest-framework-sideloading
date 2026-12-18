@@ -197,3 +197,18 @@ def test_the_sideloaded_response_component_is_named_as_drf_spectacular_names_ser
     )
     paths = schema_of(type("View", (ListOnlyProductViewSet,), {"sideloading_serializer_class": renamed}))
     assert response_schema(paths, "/product/")["oneOf"][1] == {"$ref": "#/components/schemas/ProductsWithRelations"}
+
+
+@pytest.mark.xfail(strict=True, reason="round 2 B6")
+@pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
+@override_settings(REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema"})
+def test_the_sideload_parameter_is_one_string_with_its_choices_described():
+    from tests.viewsets import ListOnlyProductViewSet
+
+    parameters = schema_of(ListOnlyProductViewSet)["/product/"]["get"]["parameters"]
+    sideload = next(p for p in parameters if p["name"] == "sideload")
+    # a list of names would split suppliers[primary,secondary] at its comma
+    assert sideload["schema"] == {"type": "string"}
+    for name in ("categories", "main_suppliers", "combined_suppliers"):
+        assert f"`{name}`" in sideload["description"]
+    assert "combined_suppliers[suppliers,backup_supplier]" in sideload["description"]

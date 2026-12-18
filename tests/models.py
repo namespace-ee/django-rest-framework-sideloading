@@ -70,3 +70,10 @@ class PartnerProxy(Partner):
     @property
     def shout(self):
         return self.name.upper()
+
+
+class Note(models.Model):
+    """Its foreign key has no related_name: the reverse relation is note_set, its lookup note."""
+
+    name = models.CharField(max_length=255)
+    product = models.ForeignKey(Product, on_delete=models.CASCADE)
