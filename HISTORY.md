@@ -35,7 +35,7 @@ load them. See [Upgrading from 2.x](README.md#upgrading-from-2x) in the README.
   sliced ones, method names that mean two things, and unknown `REST_FRAMEWORK_SIDELOADING` settings stop the view.
 - `REST_FRAMEWORK_SIDELOADING["SCHEMA_INCLUDE_SIDELOADED_RESPONSES"]` documents sideloaded responses in the schema.
 - `SideloadableSerializer`, the serializer's name spelled as the rest; `SideLoadableSerializer` still works.
-- Python 3.15, with Django 6.1. Python 3.10 is no longer tested.
+- Python 3.15, with Django 6.1. Python 3.10, at its end of life, is no longer supported.
 
 ### Performance
 
