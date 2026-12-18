@@ -1,5 +1,7 @@
-from rest_framework import filters, versioning, viewsets
+from rest_framework import filters, pagination, versioning, viewsets
+from rest_framework.decorators import action
 from rest_framework.mixins import ListModelMixin, RetrieveModelMixin
+from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
 
 from drf_sideloading.mixins import SideloadableRelationsMixin
@@ -42,6 +44,16 @@ class ProductViewSet(SideloadableRelationsMixin, OtherMixin, viewsets.ModelViewS
         if self.request.version == "2.0.0":
             return NewProductSideloadableSerializer
         return super().get_sideloading_serializer_class(request=request)
+
+    @action(detail=False)
+    def names(self, request):
+        """An extra action that renders with get_serializer(): it doesn't sideload"""
+        return Response(self.get_serializer(self.filter_queryset(self.get_queryset()), many=True).data)
+
+
+class PagedProductViewSet(ProductViewSet):
+    queryset = Product.objects.order_by("pk")
+    pagination_class = type("Pagination", (pagination.PageNumberPagination,), {"page_size": 2})
 
 
 class ListOnlyProductViewSet(SideloadableRelationsMixin, OtherMixin, ListModelMixin, GenericViewSet):

@@ -1,0 +1,395 @@
+import operator
+from functools import reduce
+
+from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
+from django.db.models import BooleanField, ExpressionWrapper, ForeignKey, Prefetch, Q, prefetch_related_objects
+from rest_framework import serializers
+
+from drf_sideloading.filters import filter_queryset
+from drf_sideloading.settings import get_default_filter_backends
+
+
+class SideloadField(serializers.Field):
+    """
+    A sideload: the objects related to the primary objects, rendered with serializer_class.
+
+    source - where the objects are, from the primary model:
+        - a lookup, "vehicle" or "driver__driver_groups"; the field name by default;
+        - a Prefetch(lookup, queryset=...): the lookup, its objects narrowed by that queryset; its to_attr is ignored;
+        - a dict of those, a multi-source sideload. The client selects its sources by key,
+          ?sideload=services[services_previous], and gets all of them without brackets.
+    queryset - the queryset the objects come from, with the prefetch_related() their serializer needs; the model's
+        default manager by default. A Prefetch source's queryset narrows it for that source.
+    filter_backends - the filter backends that every query loading the objects passes through. None: the project's
+        REST_FRAMEWORK_SIDELOADING["DEFAULT_FILTER_BACKENDS"]. []: none. A subclass can set it as a class attribute.
+
+    Narrowing that depends on the request or the time goes in methods of the sideloading serializer, called for each
+    request: get_<field>_queryset(queryset), and get_<field>_<source key>_queryset(queryset) for one source of a
+    multi-source sideload.
+
+    A sideload is one query, after the page of primary objects: the field's queryset, limited by the filter backends,
+    with each selected source as a condition and the conditions OR-ed. A foreign key's condition is its ids on the
+    page; any other lookup's is a subquery from the page, so the objects on the way to the end of a nested lookup
+    aren't loaded. The primary objects are left as they are. Each source is kept on its own, so a source object
+    declared once and given to several fields is loaded once per response. The queryset's prefetches run once, on the
+    objects of all sources.
+    """
+
+    filter_backends = None
+
+    def __init__(self, serializer_class, *, source=None, queryset=None, filter_backends=None, **kwargs):
+        if not (isinstance(serializer_class, type) and issubclass(serializer_class, serializers.BaseSerializer)):
+            raise ImproperlyConfigured(
+                f"SideloadField takes a serializer class, not {serializer_class!r}: SideloadField(VehicleSerializer)"
+            )
+        kwargs["read_only"] = True
+        # not passed on: DRF's own source reads an attribute of one object, a sideload follows lookups from many
+        super().__init__(**kwargs)
+        self.serializer_class = serializer_class
+        self.lookups = source
+        self.queryset = queryset
+        if filter_backends is not None:
+            self.filter_backends = list(filter_backends)
+
+    @property
+    def model(self):
+        return self.serializer_class.Meta.model
+
+    @property
+    def is_multi_source(self):
+        return isinstance(self.lookups, dict)
+
+    @property
+    def sources(self):
+        """The sources by key; a single source has the key None."""
+        return self.lookups if self.is_multi_source else {None: self.lookups or self.field_name}
+
+    def get_queryset(self):
+        """The field's queryset for this request, narrowed by the serializer's get_<field>_queryset()."""
+        queryset = self.model._default_manager.all() if self.queryset is None else self.queryset.all()
+        return self.parent.get_sideload_queryset(self, queryset)
+
+    def check_sources(self, primary_model, where, name):
+        """
+        Refuses sources that can't work: a lookup that isn't a relation path from the primary model, or that leads to
+        a model other than the serializer's (its parents, children and proxies are fine), and querysets of another
+        model or sliced ones.
+        """
+        model = self.model
+        if self.queryset is not None and not same_objects(self.queryset.model, model):
+            raise ImproperlyConfigured(
+                f"{where}: its queryset is of {self.queryset.model.__name__}, not of {model.__name__}"
+            )
+        for source in (self.lookups if self.is_multi_source else {None: self.lookups or name}).values():
+            lookup = lookup_of(source)
+            related = model_at(primary_model, lookup)
+            if related is None:
+                raise ImproperlyConfigured(
+                    f"{where}: its source '{lookup}' is not a relation of {primary_model.__name__}"
+                )
+            if not same_objects(related, model):
+                raise ImproperlyConfigured(
+                    f"{where}: its source '{lookup}' leads to {related.__name__}, not to {model.__name__}"
+                )
+            own_queryset = source.queryset if isinstance(source, Prefetch) else None
+            if own_queryset is not None and not same_objects(own_queryset.model, model):
+                raise ImproperlyConfigured(
+                    f"{where}: its source '{lookup}' has a queryset of {own_queryset.model.__name__}, not of "
+                    f"{model.__name__}"
+                )
+            if own_queryset is not None and own_queryset.query.is_sliced:
+                raise ImproperlyConfigured(
+                    f"{where}: the queryset of its source '{lookup}' can't be sliced: it narrows the objects of all "
+                    "the primary objects at once, not of each"
+                )
+
+    def get_filter_backends(self):
+        return get_default_filter_backends() if self.filter_backends is None else list(self.filter_backends)
+
+    def get_related_objects(self, instances, source_keys=None):
+        """
+        The distinct objects related to the instances through the selected sources, all of them when source_keys is
+        None.
+        """
+        if not instances:
+            return []
+        loaded = self.parent.loaded_sources
+        queryset = self.get_queryset()
+        selected = [
+            (self.get_source_cache_key(source, key), source, key)
+            for key, source in self.sources.items()
+            if source_keys is None or key in source_keys
+        ]
+        self.load_sources(
+            instances,
+            queryset,
+            [(cache_key, source, key) for cache_key, source, key in selected if cache_key not in loaded],
+        )
+        objects = {}
+        for cache_key, _, _ in selected:
+            for obj in loaded[cache_key]:
+                objects.setdefault(obj.pk, obj)
+        objects = list(objects.values())
+        lookups = queryset._prefetch_related_lookups
+        if objects and lookups:
+            prefetch_related_objects(objects, *lookups)
+        return objects
+
+    def load_sources(self, instances, queryset, pending):
+        """
+        Loads the sources with one query: the field's queryset, limited by the filter backends, with each source as a
+        condition and the conditions OR-ed. With more than one source each object is tagged with the sources it belongs
+        to, so that each source is kept as if loaded on its own and another field given the same source reuses it.
+        """
+        loaded = self.parent.loaded_sources
+        queried = []
+        for cache_key, source, key in pending:
+            reused = self.get_loaded_objects(instances, source, key)
+            if reused is None:
+                queried.append((cache_key, source, key))
+            else:
+                loaded[cache_key] = reused
+        pending = queried
+        if not pending:
+            return
+        # the queryset's prefetches run later, once on the objects of all sources
+        queryset = queryset.prefetch_related(None)
+        queryset = filter_queryset(self.context.get("request"), queryset, self.get_filter_backends())
+        conditions = [
+            (cache_key, self.get_source_condition(instances, source, key)) for cache_key, source, key in pending
+        ]
+        if len(conditions) == 1:
+            cache_key, condition = conditions[0]
+            loaded[cache_key] = list(queryset.filter(condition))
+            return
+        tags = {
+            f"_sideload_source_{number}": ExpressionWrapper(condition, output_field=BooleanField())
+            for number, (_, condition) in enumerate(conditions)
+        }
+        objects = list(
+            queryset.filter(reduce(operator.or_, (condition for _, condition in conditions))).annotate(**tags)
+        )
+        for number, (cache_key, _) in enumerate(conditions):
+            loaded[cache_key] = [obj for obj in objects if getattr(obj, f"_sideload_source_{number}")]
+
+    def get_loaded_objects(self, instances, source, source_key):
+        """
+        A source's objects taken from the primary objects, when the view has loaded them in full and the sideload would
+        load the same objects, the same way: no filter backends, Prefetch queryset or queryset methods; querysets and
+        managers that add nothing to the objects (see loads_as_is()); no Prefetch with a queryset among the field's
+        prefetches, which Django skips for a relation the objects have loaded; and objects of exactly the field's model,
+        without deferred fields, and without relations the view loaded only partly. None otherwise, and the source is
+        queried.
+        """
+        if self.parent.loaded_lookups is None or self.get_filter_backends():
+            return None
+        full, partial = self.parent.loaded_lookups
+        if isinstance(source, Prefetch) and source.queryset is not None:
+            return None
+        querysets = [self.model._default_manager.all(), self.model._base_manager.all()]
+        if self.queryset is not None:
+            querysets.append(self.queryset)
+            if any(filtered_prefetch(lookup) for lookup in self.queryset._prefetch_related_lookups):
+                return None
+        if not all(loads_as_is(queryset) for queryset in querysets) or self.get_queryset_methods_key(source_key):
+            return None
+        lookup = lookup_of(source)
+        if lookup not in full and not (ALL_FOREIGN_KEYS in full and foreign_key(type(instances[0]), lookup)):
+            return None
+        if any(path.startswith(lookup + "__") for path in partial):
+            return None
+        objects = cached_objects(instances, lookup)
+        if objects is None or any(type(obj) is not self.model or obj.get_deferred_fields() for obj in objects):
+            return None
+        return objects
+
+    def get_source_condition(self, instances, source, source_key):
+        """
+        The condition for the objects of one source: what its lookup leads to from the page, narrowed by a Prefetch
+        source's queryset and by the serializer's get_sideload_source_queryset(), with its
+        get_<field>_<source key>_queryset().
+        """
+        condition = page_condition(instances, lookup_of(source))
+        own_queryset = source.queryset if isinstance(source, Prefetch) else None
+        if own_queryset is not None or self.get_source_methods(source_key) or overrides(self.parent, SOURCE_HOOK):
+            narrowed = self.model._default_manager.all() if own_queryset is None else own_queryset.all()
+            narrowed = self.parent.get_sideload_source_queryset(self, narrowed, source_key)
+            condition &= Q(pk__in=narrowed.values("pk"))
+        return condition
+
+    def get_source_cache_key(self, source, source_key):
+        """What a source's objects depend on: fields with the same key share what it loaded, once per response."""
+        return (
+            lookup_of(source),
+            self.model if self.queryset is None else id(self.queryset),
+            id(source.queryset) if isinstance(source, Prefetch) and source.queryset is not None else None,
+            tuple(self.get_filter_backends()),
+            self.get_queryset_methods_key(source_key),
+        )
+
+    def get_queryset_methods_key(self, source_key):
+        """What tells this field's queryset for a source apart from another field's: the serializer's methods for it."""
+        if overrides(self.parent, FIELD_HOOK) or overrides(self.parent, SOURCE_HOOK):
+            # an override can narrow every field differently
+            return (self.field_name, source_key)
+        methods = self.parent.get_sideload_queryset_methods(self) + self.get_source_methods(source_key)
+        # a bound method's function, or a static method itself
+        return tuple(getattr(method, "__func__", method) for method in methods)
+
+    def get_source_methods(self, source_key):
+        """The serializer's get_<field>_<source key>_queryset() for a source of a multi-source sideload."""
+        return [] if source_key is None else self.parent.get_sideload_queryset_methods(self, source_key)
+
+    def to_representation(self, value):
+        return self.serializer_class(value, many=True, context=self.context).data
+
+
+def model_at(model, lookup):
+    """The model that lookup leads to from model, None if it isn't a path of relations."""
+    for name in lookup.split("__"):
+        try:
+            field = model._meta.get_field(name)
+        except FieldDoesNotExist:
+            return None
+        if not field.is_relation or field.related_model is None:
+            return None
+        model = field.related_model
+    return model
+
+
+def same_objects(model, other):
+    """Whether the objects of one model are objects of the other too: the same model, a parent, a child or a proxy."""
+    return issubclass(model, other) or issubclass(other, model)
+
+
+FIELD_HOOK, SOURCE_HOOK = "get_sideload_queryset", "get_sideload_source_queryset"
+
+
+def overrides(serializer, name):
+    """Whether the sideloading serializer overrides one of its hooks for narrowing sideloads."""
+    from drf_sideloading.serializers import SideLoadableSerializer
+
+    return getattr(type(serializer), name) is not getattr(SideLoadableSerializer, name)
+
+
+def page_condition(instances, lookup):
+    """
+    The condition for the objects lookup leads to from the instances. A foreign key's ids are on the instances, so it
+    needs no query; any other lookup (nested, reverse, many-to-many) is a subquery from the instances' primary keys,
+    so the objects on the way to the end of the path are never loaded.
+    """
+    model = type(instances[0])
+    field = foreign_key(model, lookup)
+    if field is not None:
+        ids = {getattr(instance, field.attname) for instance in instances} - {None}
+        # a foreign key holds its target's primary key, or with to_field another field's value
+        target = "pk" if field.target_field.primary_key else field.target_field.name
+        return Q(**{f"{target}__in": ids})
+    # the primary keys at the end of the path: a foreign key at its end may hold another field's value (to_field)
+    return Q(pk__in=model._base_manager.filter(pk__in=[instance.pk for instance in instances]).values(f"{lookup}__pk"))
+
+
+ALL_FOREIGN_KEYS = object()
+
+
+def loaded_lookups(queryset):
+    """
+    What the queryset loads for each of its objects, as (full, partial). full: the lookups loaded with all their
+    objects, its plain prefetch_related() lookups and its select_related() relations, with the steps on their way.
+    partial: the lookups of a Prefetch with a queryset, which may load only some of the objects; nothing loaded through
+    them is full either. A Prefetch with a to_attr keeps its objects apart, so only the steps on its way count.
+    """
+    lookups, partial = set(), set()
+    for lookup in queryset._prefetch_related_lookups:
+        parts = lookup_of(lookup).split("__")
+        if isinstance(lookup, Prefetch) and (lookup.queryset is not None or lookup.to_attr):
+            if filtered_prefetch(lookup):
+                partial.add(lookup.prefetch_through)
+            parts = parts[:-1]
+        lookups.update("__".join(parts[: number + 1]) for number in range(len(parts)))
+    select_related = queryset.query.select_related
+    if select_related is True:
+        lookups.add(ALL_FOREIGN_KEYS)
+    elif isinstance(select_related, dict):
+        pending = [("", select_related)]
+        while pending:
+            prefix, relations = pending.pop()
+            for name, nested in relations.items():
+                lookups.add(prefix + name)
+                pending.append((prefix + name + "__", nested))
+    full = {
+        lookup
+        for lookup in lookups
+        if lookup is ALL_FOREIGN_KEYS or not any(lookup == path or lookup.startswith(path + "__") for path in partial)
+    }
+    return full, partial
+
+
+def filtered_prefetch(lookup):
+    """Whether a prefetch lookup may load only some of a relation's objects, into the relation itself."""
+    return isinstance(lookup, Prefetch) and lookup.queryset is not None and not lookup.to_attr
+
+
+def loads_as_is(queryset):
+    """
+    Whether the queryset loads all objects of its model and nothing more, as following a relation does: no filters,
+    slicing, select_related(), annotations, deferred fields or ordering. Its prefetch_related() lookups don't count:
+    they run on the sideloaded objects either way.
+    """
+    query = queryset.query
+    return not (
+        query.where
+        or query.is_sliced
+        or query.select_related
+        or query.annotations
+        or query.extra
+        or query.distinct
+        or query.order_by
+        or query.deferred_loading != (frozenset(), True)
+    )
+
+
+def cached_objects(instances, lookup):
+    """
+    The distinct objects at the end of lookup, from what the instances have loaded: None if a step on the way isn't
+    loaded for every one of them.
+    """
+    for name in lookup.split("__"):
+        found = []
+        for instance in instances:
+            try:
+                field = instance._meta.get_field(name)
+            except FieldDoesNotExist:
+                return None
+            if field.many_to_many or field.one_to_many:
+                if name not in getattr(instance, "_prefetched_objects_cache", {}):
+                    return None
+                found.extend(getattr(instance, name).all())
+            elif getattr(field, "attname", None) and getattr(instance, field.attname) is None:
+                continue
+            elif field.is_cached(instance):
+                # a missing reverse one-to-one is cached as None, and reading it would raise
+                value = field.get_cached_value(instance)
+                if value is not None:
+                    found.append(value)
+            else:
+                return None
+        instances = list({obj.pk: obj for obj in found}.values())
+        if not instances:
+            return []
+    return instances
+
+
+def lookup_of(source):
+    return source.prefetch_through if isinstance(source, Prefetch) else source
+
+
+def foreign_key(model, lookup):
+    """The foreign key of the model that lookup is, if it is one: its ids are on the model's objects."""
+    if "__" in lookup:
+        return None
+    try:
+        field = model._meta.get_field(lookup)
+    except FieldDoesNotExist:
+        return None
+    return field if isinstance(field, ForeignKey) else None

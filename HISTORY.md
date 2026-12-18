@@ -1,5 +1,36 @@
 # Changelog
 
+## 3.0.0 (unreleased)
+
+Sideloads are declared as fields of the sideloading serializer. Each one loads with a single query after the page of
+primary objects, limited by filter backends. 3.0 breaks 2.x setups on purpose: rather than behave differently, a 2.x
+setup stops the view when it is created, or when a sideloading serializer chosen per request is used, with what to
+change. See [Upgrading from 2.x](README.md#upgrading-from-2x) in the README.
+
+- `SideloadField(serializer_class, source=..., queryset=..., filter_backends=...)` declares a sideload: its
+  serializer, where its objects are (a lookup, a `Prefetch`, or a dict of those for a multi-source sideload), and the
+  queryset they come from
+- Filter backends limit what a sideload may return
+  - `BaseSideloadFilter.filter_sideload_queryset(request, queryset)`, set per field, on a `SideloadField` subclass,
+    or as the project default in `REST_FRAMEWORK_SIDELOADING["DEFAULT_FILTER_BACKENDS"]`
+  - they run once per request for each model and list of backends, and apply as a subquery, without extra queries
+- Narrowing per request: `get_<field>_queryset()` and `get_<field>_<source key>_queryset()` on the sideloading
+  serializer, or `get_sideload_queryset()` and `get_sideload_source_queryset()` for many fields at once
+- Fewer queries
+  - one query per sideload, a multi-source sideload included
+  - reverse, many-to-many and nested lookups are subqueries from the page: the objects on the way aren't loaded
+  - fields that load the same source share it, once per response
+  - a sideload that doesn't narrow its objects takes them from what the view already loaded, without a query
+- The mixin sideloads through `get_serializer()`, so DRF's own `list()` and `retrieve()`, pagination included, work
+  unchanged. `sideloading_actions` sets which actions sideload: `list` and `retrieve` by default
+- Setups that can't work stop the view when it is created: sources that aren't a path of relations to their
+  serializer's model, querysets of another model, sliced `Prefetch` querysets and method names that mean two things
+- With drf-spectacular, the `sideload` parameter is documented only on the actions that sideload, next to the view's
+  own parameters, and as one comma-separated value, as it is read.
+  `REST_FRAMEWORK_SIDELOADING["SCHEMA_INCLUDE_SIDELOADED_RESPONSES"]` documents their responses as the plain
+  response or the sideloaded one
+- Python 3.11 to 3.15: 3.15 is supported, with Django 6.1, and 3.10, at its end of life, no longer is
+
 ## 2.3.1 (2026-12-15)
 
 - fix detail-view (and unpaginated list) sideloading of `Prefetch` objects with `to_attr` raising a `FieldError` ([#62](https://github.com/namespace-ee/django-rest-framework-sideloading/issues/62))

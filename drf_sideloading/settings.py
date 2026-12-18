@@ -1,0 +1,30 @@
+"""
+The library's settings, in a REST_FRAMEWORK_SIDELOADING dict of the project's settings:
+
+    REST_FRAMEWORK_SIDELOADING = {
+        "DEFAULT_FILTER_BACKENDS": ["myproject.sideloading.ReadableFilter"],
+    }
+
+They are read when used, so that override_settings() works in tests.
+"""
+
+from django.conf import settings
+from django.utils.module_loading import import_string
+
+DEFAULTS = {
+    # filter backends for the SideloadFields that don't set filter_backends themselves: dotted paths or classes
+    "DEFAULT_FILTER_BACKENDS": [],
+    # document the responses of the actions that sideload as the plain response or the sideloaded one (drf-spectacular)
+    "SCHEMA_INCLUDE_SIDELOADED_RESPONSES": False,
+}
+
+
+def get_setting(name):
+    return getattr(settings, "REST_FRAMEWORK_SIDELOADING", {}).get(name, DEFAULTS[name])
+
+
+def get_default_filter_backends():
+    return [
+        import_string(backend) if isinstance(backend, str) else backend
+        for backend in get_setting("DEFAULT_FILTER_BACKENDS")
+    ]

@@ -18,7 +18,7 @@ class ProductViewSet(SideloadableRelationsMixin, viewsets.ModelViewSet):
     A simple ViewSet for viewing and editing products.
     """
 
-    queryset = Product.objects.all()
+    queryset = Product.objects.prefetch_related("partners")
     serializer_class = ProductSerializer
     sideloading_serializer_class = ProductSideloadableSerializer
 

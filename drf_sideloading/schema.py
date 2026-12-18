@@ -1,58 +1,106 @@
-from typing import Dict, Union
-
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.openapi import AutoSchema
+from drf_spectacular.plumbing import ResolvedComponent, build_array_type, build_object_type
 from drf_spectacular.utils import (
     OpenApiExample,
     OpenApiParameter,
     OpenApiTypes,
 )
 
+from drf_sideloading.settings import get_setting
+
 
 class SideloadingAutoSchema(AutoSchema):
-    override_parameters = []
+    """
+    Documents the sideload query parameter of the actions that sideload, next to the view's own parameters. With
+    REST_FRAMEWORK_SIDELOADING["SCHEMA_INCLUDE_SIDELOADED_RESPONSES"], their responses are documented as the plain
+    response or the sideloaded one: a oneOf, which code generated from the schema has to tell apart.
+    """
+
+    def sideloads(self):
+        action = getattr(self.view, "action", None)
+        return self.method == "GET" and (action is None or action in self.view.sideloading_actions)
+
+    def get_sideloading_serializer_class(self):
+        serializer_class = self.view.get_sideloading_serializer_class(request=getattr(self.view, "request", None))
+        self.view.check_sideloading_serializer_class(serializer_class)
+        return serializer_class
 
     def get_override_parameters(self):
-        if self.method == "GET":
-            # return self.override_parameters
-            self.view.initialize_serializer(request=getattr(self.view, "request", None))
-            sideloading_keys_sources: Dict[str, Union[str, Dict[str, str]]] = self.view.get_sideloading_field_sources()
-            sideloading_keys = list(k for k, v in sideloading_keys_sources.items() if isinstance(v, str))
-            multi_source_sideloading_items = {
-                k: list(v.keys()) for k, v in sideloading_keys_sources.items() if isinstance(v, dict)
-            }
-            examples = []
-            if sideloading_keys:
+        parameters = super().get_override_parameters()
+        if not self.sideloads():
+            return parameters
+        serializer_class = self.get_sideloading_serializer_class()
+        fields = {
+            name: field
+            for name, field in serializer_class._declared_fields.items()
+            if name != serializer_class.Meta.primary
+        }
+        sideloading_keys = [name for name, field in fields.items() if not field.is_multi_source]
+        examples = []
+        if sideloading_keys:
+            examples.append(
+                OpenApiExample(name=_("Regular sideloading"), value=",".join(sideloading_keys[:2]), request_only=True)
+            )
+        for name, field in fields.items():
+            if field.is_multi_source:
                 examples.append(
                     OpenApiExample(
-                        name=_("Regular sideloading"),
-                        value=",".join(sideloading_keys[:2]),
+                        name=_("Multi source sideloading for %(name)s") % {"name": name},
+                        value=f"{name}[{','.join(field.sources)}]",
                         request_only=True,
                     )
                 )
-            for k, v in multi_source_sideloading_items.items():
-                examples.append(
-                    OpenApiExample(
-                        name=_(f"Multi source sideloading for {k}"),
-                        value=f"{k}[{','.join(v)}]",
-                        request_only=True,
-                    )
-                )
-            return [
-                OpenApiParameter(
-                    name="sideload",
-                    type=OpenApiTypes.STR,
-                    location=OpenApiParameter.QUERY,
-                    many=True,
-                    description=_(
-                        "This option allows you to fetch related obejcts for all of the relations with a signle query. "
-                        "Multi-source sideloadable fields can be filtered by the sources by declaring the required "
-                        "sources in square brackets after the sideloading key. All available Mutli-source fields will "
-                        "have an example provided with all available sources. The comma separated sources can be "
-                        "ommited with the square brackets if all sources are to be sideloaded."
-                    ),
-                    enum=sideloading_keys_sources.keys(),
-                    examples=examples,
-                )
-            ]
-        return []
+        return [
+            *parameters,
+            OpenApiParameter(
+                name=self.view.sideloading_query_param_name,
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                many=True,
+                # one comma-separated value: ?sideload=categories,partners
+                style="form",
+                explode=False,
+                description=_(
+                    "Related objects to include in the response, each under its own key next to the primary objects. "
+                    "A multi-source sideload can be limited to some of its sources, in square brackets after its "
+                    "name; the example for each multi-source sideload lists all its sources. Without the brackets "
+                    "all its sources are included."
+                ),
+                enum=list(fields),
+                examples=examples,
+            ),
+        ]
+
+    def _get_response_for_code(self, serializer, status_code, media_types=None, direction="response"):
+        response = super()._get_response_for_code(serializer, status_code, media_types, direction)
+        if not (
+            get_setting("SCHEMA_INCLUDE_SIDELOADED_RESPONSES") and self.sideloads() and "200" <= status_code < "300"
+        ):
+            return response
+        sideloaded = self.get_sideloaded_response_schema()
+        for content in response.get("content", {}).values():
+            content["schema"] = {"oneOf": [content["schema"], sideloaded]}
+        return response
+
+    def get_sideloaded_response_schema(self):
+        """
+        The response to a sideloading request: an object with a list of the primary objects and a list for each
+        sideload, a component named after the sideloading serializer; in a paginated list, the page's results.
+        """
+        serializer_class = self.get_sideloading_serializer_class()
+        primary = serializer_class.Meta.primary
+        properties = {}
+        for name, field in serializer_class._declared_fields.items():
+            serializer = field.child if name == primary else field.serializer_class()
+            properties[name] = build_array_type(self.resolve_serializer(serializer, "response").ref)
+        component = ResolvedComponent(
+            # named as drf-spectacular names a serializer: its component_name, or the class name without "Serializer"
+            name=self._get_serializer_name(serializer_class(), "response"),
+            type=ResolvedComponent.SCHEMA,
+            object=serializer_class,
+            schema=build_object_type(properties=properties, required=[primary]),
+        )
+        self.registry.register_on_missing(component)
+        paginator = self._get_paginator() if self._is_list_view() else None
+        return paginator.get_paginated_response_schema(component.ref) if paginator else component.ref

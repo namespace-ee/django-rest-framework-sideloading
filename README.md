@@ -5,17 +5,20 @@
 
 ## Supported versions
 
-Only Django and Python versions that upstream still supports are tested and supported:
+Tested and supported:
 
 | Django       | Python           | Django REST framework |
 | ------------ | ---------------- | --------------------- |
-| 5.2 LTS      | 3.10 – 3.14      | 3.16+                 |
+| 5.2 LTS      | 3.11 – 3.14      | 3.16+                 |
 | 6.0          | 3.12 – 3.14      | 3.16+                 |
-| 6.1          | 3.12 – 3.14      | 3.16+                 |
+| 6.1          | 3.12 – 3.15      | 3.18+                 |
 
 # Django rest framework sideloading
 
 DRF-sideloading is an extension to provide side-loading functionality of related resources. Side-loading allows related resources to be optionally included in a single API response minimizing requests to the API.
+
+Upgrading from 2.x? Sideloads are now declared as `SideloadField`s, and `Meta.prefetches` is gone. See
+[Upgrading from 2.x](#upgrading-from-2x).
 
 ## Quickstart
 
@@ -32,249 +35,332 @@ DRF-sideloading is an extension to provide side-loading functionality of related
     pip install "drf-sideloading[spectacular]"
     ```
 
-2. Import `SideloadableRelationsMixin`:
+2. Write a sideloading serializer: the primary objects under `Meta.primary`, rendered by a serializer with
+   `many=True`, and a `SideloadField` for each relation a client may sideload.
 
     ```python
-    from drf_sideloading.mixins import SideloadableRelationsMixin
-    ```
-
-3. Write your SideLoadableSerializer:
-   
-   You need to define the **primary** serializer in the Meta data and can define prefetching rules. 
-   Also notice the **many=True** on the sideloadable relationships.
-
-    ```python
+    from drf_sideloading.fields import SideloadField
     from drf_sideloading.serializers import SideLoadableSerializer
 
 
     class ProductSideloadableSerializer(SideLoadableSerializer):
         products = ProductSerializer(many=True)
-        categories = CategorySerializer(source="category", many=True)
-        primary_suppliers = SupplierSerializer(source="primary_supplier", many=True)
-        secondary_suppliers = SupplierSerializer(many=True)
-        suppliers = SupplierSerializer(many=True)
-        partners = PartnerSerializer(many=True)
+        categories = SideloadField(CategorySerializer, source="category")
+        primary_suppliers = SideloadField(SupplierSerializer, source="primary_supplier")
+        secondary_suppliers = SideloadField(SupplierSerializer)
+        suppliers = SideloadField(
+            SupplierSerializer,
+            source={"primary": "primary_supplier", "secondary": "secondary_suppliers"},
+        )
+        partners = SideloadField(PartnerSerializer)
 
         class Meta:
             primary = "products"
-            prefetches = {
-                "categories": "category",
-                "primary_suppliers": "primary_supplier",
-                "secondary_suppliers": "secondary_suppliers",
-                "suppliers": {
-                    "primary_suppliers": "primary_supplier",
-                    "secondary_suppliers": "secondary_suppliers",
-                },
-                "partners": "partners",
-            }
     ```
-   
-4. Prefetches
 
-   For fields where the source is provided or where the source matches the field name, prefetches are not strictly required
-
-   Multiple prefetches can be added to a single sideloadable field, but when using Prefetch object check that they don't clash with prefetches made in the get_queryset() method
-   ```python
-   from django.db.models import Prefetch
-
-   prefetches = {
-       "categories": "category",
-       "primary_suppliers": ["primary_supplier", "primary_supplier__some_related_object"],
-       "secondary_suppliers": Prefetch(
-           lookup="secondary_suppliers", queryset=Supplier.objects.prefetch_related("some_related_object")
-       ),
-       "partners": Prefetch(lookup="partners", queryset=Partner.objects.select_related("some_related_object")),
-   }
-   ```
-
-   Multiple sources can be added to a field using a dict. 
-   Each key is a source_key that can be used to filter what sources should be sideloaded.
-   The values set the source and prefetches for this source.
-   
-   Note that this prefetch reuses `primary_supplier` and `secondary_suppliers` if suppliers and primary_supplier or secondary_suppliers are sideloaded
-   ```python
-   prefetches = {
-       "primary_suppliers": "primary_supplier",
-       "secondary_suppliers": "secondary_suppliers",
-       "suppliers": {"primary_suppliers": "primary_supplier", "secondary_suppliers": "secondary_suppliers"},
-   }
-   ```
-
-   Usage of Prefetch() objects is supported.
-   Prefetch() objects can be used to filter a subset of some relations or just to prefetch or select complicated related objects
-   In case there are prefetch conflicts, `to_attr` can be set but be aware that this prefetch will now be a duplicate of similar prefetches.
-   prefetch conflicts can also come from prefetched made in the ViewSet.get_queryset() method.
-   
-   Note that this prefetch noes not reuse `primary_supplier` and `secondary_suppliers` if **suppliers** and **primary_supplier** or **secondary_suppliers** are sideloaded at the same time.
-   ```python
-   from django.db.models import Prefetch
-
-   prefetches = {
-       "categories": "category",
-       "primary_suppliers": "primary_supplier",
-       "secondary_suppliers": "secondary_suppliers",
-       "suppliers": {
-           "primary_suppliers": Prefetch(
-               lookup="secondary_suppliers",
-               queryset=Supplier.objects.select_related("some_related_object"),
-               to_attr="secondary_suppliers_with_preselected_relation",
-           ),
-           "secondary_suppliers": Prefetch(
-               lookup="secondary_suppliers",
-               queryset=Supplier.objects.filter(created_at__gt=pendulum.now().subtract(days=10)).order_by("created_at"),
-               to_attr="latest_secondary_suppliers",
-           ),
-       },
-   }
-   ```
-
-5. Configure sideloading in ViewSet:
-   
-   Include **SideloadableRelationsMixin** mixin in ViewSet and define **sideloading_serializer_class** as shown in example below. 
-   Everything else stays just like a regular ViewSet.
-   Since version 2.0.0 there are 3 new methods that allow to overwrite the serializer used based on the request version for example
-   Since version 2.1.0 an additional method was added that allow to add request dependent filters to sideloaded relations
+3. Add `SideloadableRelationsMixin` to the view, before its DRF classes, and set `sideloading_serializer_class`.
+   Everything else stays as in a regular view:
 
     ```python
     from drf_sideloading.mixins import SideloadableRelationsMixin
 
 
     class ProductViewSet(SideloadableRelationsMixin, viewsets.ModelViewSet):
-        """
-        A simple ViewSet for viewing and editing products.
-        """
-
         queryset = Product.objects.all()
         serializer_class = ProductSerializer
         sideloading_serializer_class = ProductSideloadableSerializer
-
-        def get_queryset(self):
-            # Add prefetches for the viewset as normal
-            return super().get_queryset().prefetch_related("created_by")
-
-        def get_sideloading_serializer_class(self, request=None):
-            # use a different sideloadable serializer for older version
-            if self.request.version < "1.0.0":
-                return OldProductSideloadableSerializer
-            return super().get_sideloading_serializer_class(request=request)
-
-        def get_sideloading_serializer(self, *args, **kwargs):
-            # if modifications are required to the serializer initialization this method can be used.
-            return super().get_sideloading_serializer(*args, **kwargs)
-
-        def get_sideloading_serializer_context(self):
-            # Extra context provided to the serializer class.
-            return {"request": self.request, "format": self.format_kwarg, "view": self}
-
-        def add_sideloading_prefetch_filter(self, source, queryset, request):
-            #
-            if source == "model1__relation1":
-                return queryset.filter(is_active=True), True
-            if hasattr(queryset, "readable"):
-                return queryset.readable(user=request.user), True
-            return queryset, False
     ```
 
-6. Enjoy your API with sideloading support
+4. Ask for sideloads with the `sideload` query parameter:
 
-   Example request and response when fetching all possible values
     ```http
-    GET /api/products/?sideload=categories,partners,primary_suppliers,secondary_suppliers,suppliers,products
+    GET /api/products/?sideload=categories,partners
     ```
 
     ```json
     {
       "products": [
-        {
-          "id": 1,
-          "name": "Product 1",
-          "category": 1,
-          "primary_supplier": 1,
-          "secondary_suppliers": [2, 3],
-          "partners": [1, 2, 3]
-        }
+        {"id": 1, "name": "Product 1", "category": 1, "primary_supplier": 1, "secondary_suppliers": [2, 3], "partners": [1, 2]}
       ],
       "categories": [
-        {
-          "id": 1,
-          "name": "Category1"
-        }
-      ],
-      "primary_suppliers": [
-        {
-          "id": 1,
-          "name": "Supplier1"
-        }
-      ],
-      "secondary_suppliers": [
-        {
-          "id": 2,
-          "name": "Supplier2"
-        },
-        {
-          "id": 3,
-          "name": "Supplier3"
-        }
-      ],
-      "suppliers": [
-        {
-          "id": 1,
-          "name": "Supplier1"
-        },
-        {
-          "id": 2,
-          "name": "Supplier2"
-        },
-        {
-          "id": 3,
-          "name": "Supplier3"
-        }
+        {"id": 1, "name": "Category 1"}
       ],
       "partners": [
-        {
-          "id": 1,
-          "name": "Partner1"
-        },
-        {
-          "id": 2,
-          "name": "Partner1"
-        },
-        {
-          "id": 3,
-          "name": "Partner3"
-        }
+        {"id": 1, "name": "Partner 1"},
+        {"id": 2, "name": "Partner 2"}
       ]
     }
     ```
-   
-   The user can also select what sources to load to Multi source fields. 
-   Leaving the selections empty or omitting the brackets will load all the prefetched sources.
-   
-   Example:
 
-    ```http
-    GET /api/products/?sideload=suppliers[primary_suppliers]
-    ```
-   ```json
-    {
-      "products": [
-        {
-          "id": 1,
-          "name": "Product 1",
-          "category": 1,
-          "primary_supplier": 1,
-          "secondary_suppliers": [2, 3],
-          "partners": [1, 2, 3]
+   Without the parameter the view responds as it always does. A name that isn't a sideload is refused with a 400
+   response: `{"sideload": ["'nope' is not one of the available choices."]}`.
+
+## Requests and responses
+
+- The response has the primary objects and each requested sideload, in the order the fields are declared.
+  Each sideload lists distinct objects; their order is not guaranteed.
+- A paginated list sideloads the relations of its page. The pagination wraps the sideloading response:
+  `{"count": 12, "next": "...", "previous": null, "results": {"products": [...], "categories": [...]}}`.
+- A detail request sideloads the relations of its one object. Its primary objects are still a list:
+  `GET /api/products/1/?sideload=categories` responds with `{"products": [{...}], "categories": [...]}`.
+- A multi-source sideload, such as `suppliers` above, returns the objects of all its sources. The client can select
+  some of them by their keys: `?sideload=suppliers[primary]`, or `suppliers[primary,secondary]`.
+- Only the `list` and `retrieve` actions sideload. Writes, and any `get_serializer()` call with `data`, never do.
+
+## SideloadField
+
+```python
+SideloadField(serializer_class, *, source=None, queryset=None, filter_backends=None)
+```
+
+- `serializer_class`: a `ModelSerializer` class. Its `Meta.model` is the model the sideload loads.
+- `source`: where the objects are, starting from the primary model. The field's name by default.
+  - A lookup: a foreign key (`"category"`), a reverse or many-to-many relation (`"partners"`), or a nested path
+    (`"category__products"`).
+  - `Prefetch(lookup, queryset=...)`: the lookup's objects, narrowed by the `Prefetch`'s queryset. Its `to_attr`
+    is ignored.
+  - A dict of those: a multi-source sideload. The keys are what the client selects with brackets.
+- `queryset`: the queryset the objects come from, with whatever their serializer needs, such as
+  `select_related()` or `prefetch_related()`. The model's default manager by default.
+- `filter_backends`: the filter backends that limit what the sideload may return. `None` uses the project's
+  default, and `[]` uses none.
+
+```python
+suppliers = Supplier.objects.select_related("address").prefetch_related("certificates")
+
+
+class ProductSideloadableSerializer(SideLoadableSerializer):
+    products = ProductSerializer(many=True)
+    active_partners = SideloadField(
+        PartnerSerializer, source=Prefetch("partners", queryset=Partner.objects.filter(is_active=True))
+    )
+    suppliers = SideloadField(
+        SupplierSerializer,
+        source={"primary": "primary_supplier", "secondary": "secondary_suppliers"},
+        queryset=suppliers,
+    )
+
+    class Meta:
+        primary = "products"
+```
+
+## Limiting what a sideload returns
+
+### Filter backends
+
+A filter backend limits which objects a sideload may return, like a view's filter backends limit what the view
+returns. Most often that is permissions: the objects the user may see.
+
+```python
+from drf_sideloading.filters import BaseSideloadFilter
+
+
+class ReadableFilter(BaseSideloadFilter):
+    def filter_sideload_queryset(self, request, queryset):
+        return queryset.filter(organization=request.user.organization)
+
+
+class ProductSideloadableSerializer(SideLoadableSerializer):
+    products = ProductSerializer(many=True)
+    partners = SideloadField(PartnerSerializer, filter_backends=[ReadableFilter])
+```
+
+`filter_sideload_queryset()` gets the request and a queryset of the sideloaded model's default manager. Its result
+doesn't depend on the field, so it runs once per request for each model and list of backends. Every sideload of that
+model shares it, as a subquery: what the backends cost, permission checks for example, is paid once per request,
+without extra queries.
+
+To use the same backends on many fields, make them the default of a `SideloadField` subclass:
+
+```python
+class ReadableSideloadField(SideloadField):
+    filter_backends = [ReadableFilter]
+```
+
+Or make them the project's default, for every `SideloadField` that doesn't set its own:
+
+```python
+REST_FRAMEWORK_SIDELOADING = {
+    "DEFAULT_FILTER_BACKENDS": ["myproject.sideloading.ReadableFilter"],
+}
+```
+
+A field with `filter_backends=[]` then opts out.
+
+### Narrowing per request
+
+A queryset declared on a field is built once, when the class is. Narrowing that depends on the request or on the
+time goes in methods of the sideloading serializer, called for each request with `self.context["request"]` at hand:
+
+- `get_<field>_queryset(self, queryset)` narrows the whole sideload;
+- `get_<field>_<source key>_queryset(self, queryset)` narrows one source of a multi-source sideload.
+
+```python
+class ProductSideloadableSerializer(SideLoadableSerializer):
+    products = ProductSerializer(many=True)
+    partners = SideloadField(PartnerSerializer)
+    suppliers = SideloadField(
+        SupplierSerializer, source={"primary": "primary_supplier", "secondary": "secondary_suppliers"}
+    )
+
+    class Meta:
+        primary = "products"
+
+    def get_partners_queryset(self, queryset):
+        return queryset.filter(contract_ends__gte=timezone.now())
+
+    def get_suppliers_secondary_queryset(self, queryset):
+        return queryset.filter(country=self.context["request"].user.country)
+```
+
+To narrow many fields in one place, override `get_sideload_queryset(field, queryset)` or
+`get_sideload_source_queryset(field, queryset, source_key)`, which is called for every source; `source_key` is `None`
+for a single-source sideload.
+
+A method's name can't mean two things: the view refuses a `get_<field>_<source key>_queryset()` that is also another
+field's `get_<field>_queryset()`.
+
+The narrowing adds up: the field's `queryset`, then `get_<field>_queryset()`, then the filter backends. Each source
+is narrowed further by its `Prefetch` queryset and `get_<field>_<source key>_queryset()`.
+
+## How sideloads are loaded
+
+Sideloads are loaded after the view has loaded its page of primary objects, which are left as they are:
+
+- **One query per sideload.** The query uses the field's queryset, limited by the filter backends, with one
+  condition per selected source. A multi-source sideload is one query, with each object tagged with the sources it
+  belongs to. The queryset's `prefetch_related()` lookups then run once, on the objects of all sources.
+- **No objects on the way.** A foreign key's condition uses the ids already on the page. Any other lookup, reverse,
+  many-to-many or nested, is a subquery from the page. So `category__products` loads the products without loading
+  the categories. The subquery joins through the models on the way without their default managers: objects reached
+  through rows that a default manager hides, soft-deleted ones for example, are sideloaded too. Narrow the
+  sideload's queryset to leave them out.
+- **Shared sources.** Fields that load the same source share what it loaded, once per response. A source is the same
+  when it has the same lookup, the same queryset object (or none), and the same filter backends and methods. Declare
+  a queryset once and give it to every field that loads that model, as `suppliers` in the example above.
+- **What the view already loaded.** A sideload that doesn't narrow its objects takes them from the primary
+  objects, with no query, when the view has loaded them in full: a plain `prefetch_related()` lookup, a step on its
+  way, or a `select_related()` relation. Not narrowing means no filter backends, `Prefetch` queryset or methods, and
+  a queryset and managers that add nothing to the objects: no filters, `select_related()`, annotations, deferred
+  fields or ordering, and no `Prefetch` with a queryset among its prefetches. A relation the view loaded through a
+  `Prefetch` with a queryset isn't loaded in full, and neither is anything below it.
+
+If the primary serializer needs related objects, prefetch them in the view's `get_queryset()`, as for any view.
+
+## The view
+
+`SideloadableRelationsMixin` sideloads through `get_serializer()`. DRF's own `list()` and `retrieve()`, pagination
+included, work unchanged. Put it before the view's DRF classes, so that its `get_serializer()` comes first.
+
+- `sideloading_serializer_class`: the sideloading serializer.
+- `get_sideloading_serializer_class(request)`: override it to choose one per request, for example per API version.
+- `sideloading_query_param_name`: the query parameter, `"sideload"` by default.
+- `sideloading_actions`: the actions that sideload, `("list", "retrieve")` by default. Add an extra action that
+  renders with `get_serializer()` to have it sideload too. A view without actions, a generic `APIView`, sideloads on
+  every GET.
+
+The sideloading serializer gets the view's `get_serializer_context()`, and the primary serializer gets the view's
+other `get_serializer()` arguments.
+
+```python
+class ProductViewSet(SideloadableRelationsMixin, viewsets.ModelViewSet):
+    queryset = Product.objects.all()
+    serializer_class = ProductSerializer
+    sideloading_serializer_class = ProductSideloadableSerializer
+
+    def get_sideloading_serializer_class(self, request=None):
+        if request.version == "1.0":
+            return OldProductSideloadableSerializer
+        return super().get_sideloading_serializer_class(request=request)
+```
+
+A setup that can't work stops the view when it is created, with what to change: a source that isn't a path of
+relations to its serializer's model, a queryset of another model or a sliced `Prefetch` queryset, method names that
+mean two things, or a 2.x setup. A sideloading serializer chosen per request is checked when it is used.
+
+## API schema
+
+With [drf-spectacular](https://github.com/tfranzel/drf-spectacular) installed, the `sideload` parameter is documented on
+the actions that sideload, as one comma-separated value, with its choices and an example for each multi-source
+sideload.
+
+Their responses stay documented as the plain ones: OpenAPI describes one response per status code, not one per query
+parameter. To document them as the plain response or the sideloaded one, turn it on:
+
+```python
+REST_FRAMEWORK_SIDELOADING = {
+    "SCHEMA_INCLUDE_SIDELOADED_RESPONSES": True,
+}
+```
+
+Each such response becomes a `oneOf`: the plain response, or an object with the primary objects and each sideload,
+named after the sideloading serializer (`ProductSideloadable`). Code generated from the schema then gets a union type
+and has to tell the two apart.
+
+## Upgrading from 2.x
+
+3.0 breaks 2.x setups on purpose: rather than behave differently, a 2.x setup stops the view when it is created, or
+when a sideloading serializer chosen per request is used, with what to change.
+
+Declare each sideload as a `SideloadField` and delete `Meta.prefetches`:
+
+```python
+# 2.x
+class ProductSideloadableSerializer(SideLoadableSerializer):
+    products = ProductSerializer(many=True)
+    categories = CategorySerializer(source="category", many=True)
+    suppliers = SupplierSerializer(many=True)
+    partners = PartnerSerializer(many=True)
+
+    class Meta:
+        primary = "products"
+        prefetches = {
+            "categories": "category",
+            "suppliers": {"primary": "primary_supplier", "secondary": "secondary_suppliers"},
+            "partners": Prefetch("partners", queryset=Partner.objects.select_related("country")),
         }
-      ],
-      "suppliers": [
-        {
-          "id": 1,
-          "name": "Supplier1"
-        }
-      ]
-    }
-    ```
+
+
+# 3.0
+class ProductSideloadableSerializer(SideLoadableSerializer):
+    products = ProductSerializer(many=True)
+    categories = SideloadField(CategorySerializer, source="category")
+    suppliers = SideloadField(
+        SupplierSerializer, source={"primary": "primary_supplier", "secondary": "secondary_suppliers"}
+    )
+    partners = SideloadField(PartnerSerializer, queryset=Partner.objects.select_related("country"))
+
+    class Meta:
+        primary = "products"
+```
+
+| 2.x | 3.0 |
+| --- | --- |
+| `CategorySerializer(source="category", many=True)` and its entry in `Meta.prefetches` | `SideloadField(CategorySerializer, source="category")` |
+| A list of prefetches for one sideload, `["supplier", "supplier__address"]` | The sideload's lookup as `source`, and what its serializer needs on `queryset`: `source="supplier", queryset=Supplier.objects.select_related("address")` |
+| A `Prefetch` whose queryset loads what the serializer needs | That queryset as the field's `queryset` |
+| A `Prefetch` whose queryset filters, with or without `to_attr` | `source=Prefetch(lookup, queryset=...)`. The `Prefetch` queryset narrows the field's queryset, and `to_attr` is ignored |
+| A multi-source sideload: a dict of sources, or of `{"lookup": ...}` | `source={"primary": "primary_supplier", "secondary": "secondary_suppliers"}`, with the same keys for the client |
+| `add_sideloading_prefetch_filter(source, queryset, request)` on the view | Filter backends on the fields, or `get_<field>_queryset()` on the sideloading serializer |
+| `get_sideloading_serializer_context()` on the view | The view's `get_serializer_context()` |
+
+What else changes:
+
+- Sideloads no longer touch the primary objects. In 2.x, the sideloads' prefetches were added to the view's queryset,
+  so the primary serializer could use them. If it relied on that, prefetch what it needs in the view's
+  `get_queryset()`.
+- Sideloaded objects come from the field's queryset: the model's default manager unless set. In 2.x a foreign key
+  went through the relation, which uses the base manager. With a default manager that filters, soft-deleted rows for
+  example, those objects are no longer sideloaded.
+- A nested lookup is a subquery that joins through the models on the way without their default managers. 2.x
+  prefetched through them, so objects reached only through rows a default manager hides, soft-deleted ones for
+  example, are now sideloaded too.
+- A setup that can't work raises `ImproperlyConfigured`. Some of these raised `ValueError` in 2.x.
+- Requests and responses stay as they were. That includes detail responses, whose primary objects are still a list
+  of one. Two details change: selections of the same sideload add up, `suppliers[primary],suppliers[secondary]`
+  gives both, where in 2.x the last one won; and an unknown name with empty brackets, `nope[]`, is reported as an
+  unknown name.
+
 ## Example Project
 
 Directory `example` contains an example project using django rest framework sideloading library. You can set it up and run it locally using following commands:
