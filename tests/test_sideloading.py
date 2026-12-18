@@ -256,7 +256,6 @@ def test_the_mixin_after_the_drf_classes_doesnt_sideload(api, data):
     assert list(response.json()) == ["name", "category", "supplier", "partners", "metadata"]
 
 
-@pytest.mark.xfail(strict=True, reason="review F3")
 def test_a_view_whose_filtering_returns_a_list(api, data):
     class ListFilter(BaseFilterBackend):
         def filter_queryset(self, request, queryset, view):

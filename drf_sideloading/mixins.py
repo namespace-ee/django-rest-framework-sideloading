@@ -3,6 +3,7 @@ import re
 from typing import Dict, Optional
 
 from django.core.exceptions import ImproperlyConfigured
+from django.db.models import QuerySet
 from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import ValidationError
 
@@ -99,7 +100,8 @@ class SideloadableRelationsMixin:
         objects from them instead of querying again. DRF's list() and get_object() both come through here.
         """
         queryset = super().filter_queryset(queryset)
-        self.sideloading_loaded_lookups = loaded_lookups(queryset)
+        # a filter backend may return a list: nothing is known about what it loaded
+        self.sideloading_loaded_lookups = loaded_lookups(queryset) if isinstance(queryset, QuerySet) else None
         return queryset
 
     def get_relations_to_sideload(self, request) -> Optional[Dict]:
