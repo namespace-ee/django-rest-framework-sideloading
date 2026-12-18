@@ -127,7 +127,8 @@ class SideLoadableSerializer(serializers.Serializer):
     def get_sideload_source_queryset(self, field, queryset, source_key):
         """
         The narrowing of one source of a sideload for this request: get_<field>_<source key>_queryset(queryset), if the
-        serializer has it. queryset is the source's Prefetch queryset, or all objects of the model.
+        serializer has it. Called for every source; source_key is None for a single-source sideload. queryset is the
+        source's Prefetch queryset, or the model's default manager.
         """
         for method in self.get_sideload_queryset_methods(field, source_key):
             queryset = method(queryset)

@@ -236,8 +236,8 @@ Sideloads are loaded after the view has loaded its page of primary objects, whic
   through rows that a default manager hides, soft-deleted ones for example, are sideloaded too. Narrow the
   sideload's queryset to leave them out.
 - **Shared sources.** Fields that load the same source share what it loaded, once per response. A source is the same
-  when it has the same lookup, the same queryset object (or none), and the same filter backends and methods. Declare a queryset
-  once and give it to every field that loads that model, as `suppliers` in the example above.
+  when it has the same lookup, the same queryset object (or none), and the same filter backends and methods. Declare
+  a queryset once and give it to every field that loads that model, as `suppliers` in the example above.
 - **What the view already loaded.** A sideload that doesn't narrow its objects takes them from the primary
   objects, with no query, when the view has loaded them in full: a plain `prefetch_related()` lookup, a step on its
   way, or a `select_related()` relation. Not narrowing means no filter backends, `Prefetch` queryset or methods, and

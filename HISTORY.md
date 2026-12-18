@@ -25,10 +25,10 @@ change. See [Upgrading from 2.x](#upgrading-from-2x).
   unchanged. `sideloading_actions` sets which actions sideload: `list` and `retrieve` by default
 - Setups that can't work stop the view when it is created: sources that aren't a path of relations to their
   serializer's model, querysets of another model, sliced `Prefetch` querysets and method names that mean two things
-- The browsable API no longer checks object permissions on all the primary objects of a sideloaded response
 - With drf-spectacular, the `sideload` parameter is documented only on the actions that sideload, next to the view's
-  own parameters. `DRF_SIDELOADING["SCHEMA_INCLUDE_SIDELOADED_RESPONSES"]` documents their responses as the plain
-  response or the sideloaded one
+  own parameters, and as one comma-separated value, as it is read.
+  `DRF_SIDELOADING["SCHEMA_INCLUDE_SIDELOADED_RESPONSES"]` documents their responses as the plain response or the
+  sideloaded one
 - Python 3.15 is supported, with Django 6.1
 
 ### Upgrading from 2.x
@@ -88,7 +88,7 @@ What else changes:
   example, are now sideloaded too.
 - A setup that can't work raises `ImproperlyConfigured`. Some of these raised `ValueError` in 2.x.
 - Requests and responses stay as they were. That includes detail responses, whose primary objects are still a list
-  of one. Two details change: selections of the same sideload add up, `suppliers[main],suppliers[backup]` gives both,
+  of one. Two details change: selections of the same sideload add up, `suppliers[primary],suppliers[secondary]` gives both,
   where in 2.x the last one won; and an unknown name with empty brackets, `nope[]`, is reported as an unknown name.
 
 ## 2.3.1 (2026-12-15)
