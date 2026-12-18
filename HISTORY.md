@@ -1,5 +1,86 @@
 # Changelog
 
+## 3.0.0 (unreleased)
+
+Sideloads are declared as fields of the sideloading serializer. Each one loads with a single query after the page of
+primary objects, limited by filter backends. 3.0 breaks 2.x setups on purpose: rather than behave differently, a 2.x
+setup stops the view when it is created, with what to change. See [Upgrading from 2.x](#upgrading-from-2x).
+
+- `SideloadField(serializer_class, source=..., queryset=..., filter_backends=...)` declares a sideload: its
+  serializer, where its objects are (a lookup, a `Prefetch`, or a dict of those for a multi-source sideload), and the
+  queryset they come from
+- Filter backends limit what a sideload may return
+  - `BaseSideloadFilter.filter_sideload_queryset(request, queryset)`, set per field, on a `SideloadField` subclass,
+    or as the project default in `DRF_SIDELOADING["DEFAULT_FILTER_BACKENDS"]`
+  - they run once per request for each model and list of backends, and apply as a subquery, without extra queries
+- Narrowing per request: `get_<field>_queryset()` and `get_<field>_<source key>_queryset()` on the sideloading
+  serializer, or `get_sideload_queryset()` and `get_sideload_source_queryset()` for many fields at once
+- Fewer queries
+  - one query per sideload, a multi-source sideload included
+  - reverse, many-to-many and nested lookups are subqueries from the page: the objects on the way aren't loaded
+  - fields that load the same source share it, once per response
+  - a sideload that doesn't narrow its objects takes them from what the view already loaded, without a query
+- The mixin sideloads through `get_serializer()`, so DRF's own `list()` and `retrieve()`, pagination included, work
+  unchanged. `sideloading_actions` sets which actions sideload: `list` and `retrieve` by default
+- The browsable API no longer checks object permissions on all the primary objects of a sideloaded response
+- Python 3.15 is supported, with Django 6.1
+
+### Upgrading from 2.x
+
+Declare each sideload as a `SideloadField` and delete `Meta.prefetches`:
+
+```python
+# 2.x
+class ProductSideloadableSerializer(SideLoadableSerializer):
+    products = ProductSerializer(many=True)
+    categories = CategorySerializer(source="category", many=True)
+    suppliers = SupplierSerializer(many=True)
+    partners = PartnerSerializer(many=True)
+
+    class Meta:
+        primary = "products"
+        prefetches = {
+            "categories": "category",
+            "suppliers": {"primary": "primary_supplier", "secondary": "secondary_suppliers"},
+            "partners": Prefetch("partners", queryset=Partner.objects.select_related("country")),
+        }
+
+
+# 3.0
+class ProductSideloadableSerializer(SideLoadableSerializer):
+    products = ProductSerializer(many=True)
+    categories = SideloadField(CategorySerializer, source="category")
+    suppliers = SideloadField(
+        SupplierSerializer, source={"primary": "primary_supplier", "secondary": "secondary_suppliers"}
+    )
+    partners = SideloadField(PartnerSerializer, queryset=Partner.objects.select_related("country"))
+
+    class Meta:
+        primary = "products"
+```
+
+| 2.x | 3.0 |
+| --- | --- |
+| `CategorySerializer(source="category", many=True)` and its entry in `Meta.prefetches` | `SideloadField(CategorySerializer, source="category")` |
+| A list of prefetches for one sideload, `["supplier", "supplier__address"]` | The sideload's lookup as `source`, and what its serializer needs on `queryset`: `source="supplier", queryset=Supplier.objects.select_related("address")` |
+| A `Prefetch` whose queryset loads what the serializer needs | That queryset as the field's `queryset` |
+| A `Prefetch` whose queryset filters, with or without `to_attr` | `source=Prefetch(lookup, queryset=...)`. The `Prefetch` queryset narrows the field's queryset, and `to_attr` is ignored |
+| A multi-source sideload: a dict of sources, or of `{"lookup": ...}` | `source={"primary": "primary_supplier", "secondary": "secondary_suppliers"}`, with the same keys for the client |
+| `add_sideloading_prefetch_filter(source, queryset, request)` on the view | Filter backends on the fields, or `get_<field>_queryset()` on the sideloading serializer |
+| `get_sideloading_serializer_context()` on the view | The view's `get_serializer_context()` |
+
+What else changes:
+
+- Sideloads no longer touch the primary objects. In 2.x, the sideloads' prefetches were added to the view's queryset,
+  so the primary serializer could use them. If it relied on that, prefetch what it needs in the view's
+  `get_queryset()`.
+- Sideloaded objects come from the field's queryset: the model's default manager unless set. In 2.x a foreign key
+  went through the relation, which uses the base manager. With a default manager that filters, soft-deleted rows for
+  example, those objects are no longer sideloaded.
+- A setup that can't work raises `ImproperlyConfigured`. Some of these raised `ValueError` in 2.x.
+- Requests, responses and errors stay as they were. That includes detail responses, whose primary objects are still
+  a list of one.
+
 ## 2.3.1 (2026-12-15)
 
 - fix detail-view (and unpaginated list) sideloading of `Prefetch` objects with `to_attr` raising a `FieldError` ([#62](https://github.com/namespace-ee/django-rest-framework-sideloading/issues/62))
