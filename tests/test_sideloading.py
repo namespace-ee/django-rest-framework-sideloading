@@ -2,7 +2,6 @@
 
 from unittest import mock
 
-import pytest
 from django.urls import reverse
 from rest_framework import serializers, status
 from rest_framework.filters import BaseFilterBackend
@@ -322,7 +321,6 @@ def test_a_get_object_returning_none(api, data):
     assert sideloaded.status_code == plain.status_code
 
 
-@pytest.mark.xfail(strict=True, reason="round 2 B8")
 def test_head_reads_the_sideload_parameter_as_get_does(api, data):
     assert api.head(reverse("product-list"), {"sideload": "nope"}).status_code == status.HTTP_400_BAD_REQUEST
     assert api.head(reverse("product-list"), {"sideload": "categories"}).status_code == status.HTTP_200_OK

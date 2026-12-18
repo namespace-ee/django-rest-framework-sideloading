@@ -124,11 +124,11 @@ class SideloadableRelationsMixin:
 
     def get_relations_to_sideload(self, request) -> Optional[Dict]:
         """
-        The requested sideloads, from the sideload query parameter of a GET request, None if there are none:
+        The requested sideloads, from the sideload query parameter of a GET or HEAD request, None if there are none:
         "categories,suppliers[main,backup]" becomes {"categories": None, "suppliers": ["main", "backup"]}. None selects
         every source of a multi-source sideload; selections of the same sideload add up.
         """
-        if request is None or request.method != "GET":
+        if request is None or request.method not in ("GET", "HEAD"):
             return None
         sideload_parameter = request.query_params.get(self.sideloading_query_param_name)
         if not sideload_parameter:
