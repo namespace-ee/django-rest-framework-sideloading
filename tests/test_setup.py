@@ -7,9 +7,10 @@ from rest_framework import serializers, viewsets
 
 from drf_sideloading.fields import SideloadField
 from drf_sideloading.mixins import SideloadableRelationsMixin
-from drf_sideloading.serializers import SideLoadableSerializer
+from drf_sideloading.serializers import SideloadableSerializer
 from tests.models import Partner, PartnerProxy, PreferredPartner, Product, Supplier
 from tests.serializers import CategorySerializer, ProductSerializer
+from tests.utils import name_serializer
 
 
 def view_with(sideloading_serializer_class, **attrs):
@@ -22,7 +23,7 @@ def sideloads(meta=None, **fields):
     namespace = {"products": ProductSerializer(many=True), **fields}
     if meta is not False:
         namespace["Meta"] = type("Meta", (), meta or {"primary": "products"})
-    return type("Sideloads", (SideLoadableSerializer,), namespace)
+    return type("Sideloads", (SideloadableSerializer,), namespace)
 
 
 def refused(sideloading_serializer_class, **attrs):
@@ -35,7 +36,7 @@ def test_a_valid_setup():
     view_with(sideloads(categories=SideloadField(CategorySerializer, source="category")))()
 
 
-def test_the_primary_field_must_be_named():
+def test_the_primary_field_must_be_name_serializer():
     assert "Meta.primary" in refused(sideloads(meta=False))
     assert "Meta.primary" in refused(sideloads(meta={"ordering": []}))
     assert "'items' is not one of its fields" in refused(sideloads(meta={"primary": "items"}))
@@ -73,7 +74,7 @@ def test_a_sideload_field_takes_a_serializer_class():
 
 
 def test_the_sideloading_serializer_must_be_a_sideloadable_serializer():
-    assert "must be a SideLoadableSerializer subclass" in refused(CategorySerializer)
+    assert "must be a SideloadableSerializer subclass" in refused(CategorySerializer)
 
 
 def test_view_methods_of_2x_are_refused():
@@ -86,19 +87,16 @@ def test_view_methods_of_2x_are_refused():
 
 
 def test_a_sideloadable_serializer_with_many_is_refused():
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(TypeError, match="can't be used with many=True"):
         sideloads(categories=SideloadField(CategorySerializer, source="category"))([], many=True)
-
-
-def named(model, *fields):
-    meta = type("Meta", (), {"model": model, "fields": ["name", *fields]})
-    return type(f"{model.__name__}Serializer", (serializers.ModelSerializer,), {"Meta": meta})
 
 
 def test_a_source_must_lead_to_the_serializers_model():
     message = refused(sideloads(categories=SideloadField(CategorySerializer, source="supplier")))
     assert "Sideloads.categories: its source 'supplier' leads to Supplier, not to Category" in message
-    message = refused(sideloads(suppliers=SideloadField(named(Supplier), source={"main": "supplier", "b": "category"})))
+    message = refused(
+        sideloads(suppliers=SideloadField(name_serializer(Supplier), source={"main": "supplier", "b": "category"}))
+    )
     assert "Sideloads.suppliers: its source 'category' leads to Category, not to Supplier" in message
 
 
@@ -110,8 +108,8 @@ def test_a_misspelled_source_is_refused():
 
 
 def test_a_parent_child_or_proxy_model_of_the_source_is_accepted():
-    view_with(sideloads(preferred=SideloadField(named(PreferredPartner), source="partners")))()
-    view_with(sideloads(proxies=SideloadField(named(PartnerProxy), source="partners")))()
+    view_with(sideloads(preferred=SideloadField(name_serializer(PreferredPartner), source="partners")))()
+    view_with(sideloads(proxies=SideloadField(name_serializer(PartnerProxy), source="partners")))()
 
 
 def test_the_querysets_must_be_of_the_serializers_model():
@@ -124,7 +122,7 @@ def test_the_querysets_must_be_of_the_serializers_model():
 
 
 def test_a_sliced_prefetch_source_is_refused():
-    field = SideloadField(named(Partner), source=Prefetch("partners", queryset=Partner.objects.all()[:2]))
+    field = SideloadField(name_serializer(Partner), source=Prefetch("partners", queryset=Partner.objects.all()[:2]))
     assert "can't be sliced" in refused(sideloads(partners=field))
 
 
@@ -132,8 +130,8 @@ def test_method_names_that_collide_are_refused():
     both = {"main": "supplier", "backup": "backup_supplier"}
     message = refused(
         sideloads(
-            suppliers=SideloadField(named(Supplier), source=both),
-            suppliers_main=SideloadField(named(Supplier), source="supplier"),
+            suppliers=SideloadField(name_serializer(Supplier), source=both),
+            suppliers_main=SideloadField(name_serializer(Supplier), source="supplier"),
         )
     )
     assert "get_suppliers_main_queryset() would narrow both Sideloads.suppliers_main and the source 'main'" in message
@@ -142,7 +140,7 @@ def test_method_names_that_collide_are_refused():
 
 
 def test_more_view_methods_of_2x_are_refused():
-    for method in ("get_sideloadable_page", "filter_related_objects", "initialize_serializer"):
+    for method in ("get_sideloadable_page", "get_sideloadable_queryset", "add_sideloading_prefetches"):
         message = refused(
             sideloads(categories=SideloadField(CategorySerializer, source="category")),
             **{method: lambda self, *args: None},
@@ -162,3 +160,91 @@ def test_a_2x_sideloading_serializer_chosen_per_request_gets_the_upgrade_message
         with mock.patch.object(ProductViewSet, "get_sideloading_serializer_class", lambda self, request=None: old):
             with pytest.raises(ImproperlyConfigured, match="since drf-sideloading 3.0 a sideload is a SideloadField"):
                 api.get(reverse("product-list"), {"sideload": sideload})
+
+
+def test_a_field_queryset_must_be_of_the_model_or_a_child_and_not_sliced():
+    message = refused(
+        sideloads(
+            pp=SideloadField(name_serializer(PreferredPartner), source="partners", queryset=Partner.objects.all())
+        )
+    )
+    assert "Sideloads.pp: its queryset is of Partner, not of PreferredPartner" in message
+    message = refused(
+        sideloads(partners=SideloadField(name_serializer(Partner), queryset=Partner.objects.order_by("pk")[:2]))
+    )
+    assert "Sideloads.partners: its queryset can't be sliced" in message
+    # a child's queryset gives the parent's serializer children, which it can render
+    view_with(sideloads(partners=SideloadField(name_serializer(Partner), queryset=PreferredPartner.objects.all())))()
+
+
+def test_a_manager_is_taken_as_its_queryset(api, data):
+    from unittest import mock
+
+    from django.urls import reverse
+
+    from tests.viewsets import ProductViewSet
+
+    serializer_class = sideloads(partners=SideloadField(name_serializer(Partner), queryset=Partner.objects))
+    with mock.patch.object(ProductViewSet, "sideloading_serializer_class", serializer_class):
+        response = api.get(reverse("product-list"), {"sideload": "partners"})
+    assert len(response.json()["partners"]) == 4
+
+
+def test_methods_of_other_mixins_are_not_taken_for_2x_ones():
+    class Other:
+        def initialize_serializer(self):
+            pass
+
+        def filter_related_objects(self):
+            pass
+
+        def get_source_from_prefetch(self):
+            pass
+
+    sideloading = sideloads(categories=SideloadField(CategorySerializer, source="category"))
+    attrs = {"queryset": Product.objects.all(), "serializer_class": ProductSerializer}
+    view = type("View", (SideloadableRelationsMixin, Other, viewsets.ReadOnlyModelViewSet), attrs)
+    view.sideloading_serializer_class = sideloading
+    view()
+
+
+def test_an_unknown_setting_is_refused(api, data):
+    from django.test import override_settings
+    from django.urls import reverse
+
+    with override_settings(REST_FRAMEWORK_SIDELOADING={"DEFAULT_FILTER_BACKEND": []}):
+        with pytest.raises(ImproperlyConfigured, match="DEFAULT_FILTER_BACKEND"):
+            api.get(reverse("product-list"), {"sideload": "categories"})
+
+
+def test_a_setup_is_checked_once(api, data):
+    from unittest import mock
+
+    from django.urls import reverse
+
+    from tests.viewsets import ProductViewSet
+
+    serializer_class = sideloads(categories=SideloadField(CategorySerializer, source="category"))
+    with (
+        mock.patch.object(ProductViewSet, "sideloading_serializer_class", serializer_class),
+        mock.patch.object(
+            SideloadField, "_check_sources", autospec=True, side_effect=SideloadField._check_sources
+        ) as checks,
+    ):
+        for _ in range(3):
+            api.get(reverse("product-list"), {"sideload": "categories"})
+            api.get(reverse("product-list"))
+    assert checks.call_count == 1
+
+
+def test_the_2x_name_of_the_serializer_still_works():
+    from drf_sideloading.serializers import SideLoadableSerializer
+
+    assert SideLoadableSerializer is SideloadableSerializer
+    view_with(
+        type(
+            "Old",
+            (SideLoadableSerializer,),
+            {"products": ProductSerializer(many=True), "Meta": type("Meta", (), {"primary": "products"})},
+        )
+    )()

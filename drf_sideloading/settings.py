@@ -9,7 +9,10 @@ They are read when used, so that override_settings() works in tests.
 """
 
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from django.utils.module_loading import import_string
+
+__all__ = []
 
 DEFAULTS = {
     # filter backends for the SideloadFields that don't set filter_backends themselves: dotted paths or classes
@@ -19,12 +22,20 @@ DEFAULTS = {
 }
 
 
-def get_setting(name):
-    return getattr(settings, "REST_FRAMEWORK_SIDELOADING", {}).get(name, DEFAULTS[name])
+def _get_setting(name):
+    project = getattr(settings, "REST_FRAMEWORK_SIDELOADING", {})
+    # a misspelled key would leave its setting, a default filter backend for example, silently unset
+    unknown = sorted(set(project) - set(DEFAULTS))
+    if unknown:
+        raise ImproperlyConfigured(
+            f"REST_FRAMEWORK_SIDELOADING has unknown settings: {', '.join(unknown)}. "
+            f"The settings are: {', '.join(DEFAULTS)}."
+        )
+    return project.get(name, DEFAULTS[name])
 
 
-def get_default_filter_backends():
+def _get_default_filter_backends():
     return [
         import_string(backend) if isinstance(backend, str) else backend
-        for backend in get_setting("DEFAULT_FILTER_BACKENDS")
+        for backend in _get_setting("DEFAULT_FILTER_BACKENDS")
     ]

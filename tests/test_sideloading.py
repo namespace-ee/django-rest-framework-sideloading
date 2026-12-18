@@ -10,7 +10,7 @@ from rest_framework.renderers import BrowsableAPIRenderer, JSONRenderer
 from rest_framework.test import APIRequestFactory
 
 from drf_sideloading.fields import SideloadField
-from drf_sideloading.serializers import SideLoadableSerializer
+from drf_sideloading.serializers import SideloadableSerializer
 from tests.models import Category, Product, ProductMetadata, SupplierMetadata
 from tests.serializers import CategorySerializer, ProductSerializer
 from tests.utils import names
@@ -186,7 +186,7 @@ def test_two_sideloads_of_the_same_source(api, data):
             model = Category
             fields = ["old_name"]
 
-    class Sideloads(SideLoadableSerializer):
+    class Sideloads(SideloadableSerializer):
         products = ProductSerializer(many=True)
         categories = SideloadField(CategorySerializer, source="category")
         old_categories = SideloadField(OldCategorySerializer, source="category")
@@ -242,9 +242,9 @@ def test_a_view_with_only_one_of_list_and_retrieve(api, data):
     assert list(response.json()) == ["products", "categories"]
     assert api.get(f"/productlistonly/{data.products[0].pk}/", {"sideload": "categories"}).status_code == 404
 
-    response = api.get(reverse("productretreiveonly-detail", args=[data.products[0].pk]), {"sideload": "categories"})
+    response = api.get(reverse("productretrieveonly-detail", args=[data.products[0].pk]), {"sideload": "categories"})
     assert list(response.json()) == ["products", "categories"]
-    assert api.get("/productretreiveonly/", {"sideload": "categories"}).status_code == 404
+    assert api.get("/productretrieveonly/", {"sideload": "categories"}).status_code == 404
 
 
 def test_the_mixin_after_the_drf_classes_doesnt_sideload(api, data):
@@ -275,7 +275,7 @@ def test_the_views_get_serializer_arguments_reach_the_primary_serializer(data):
             for name in set(self.fields) - set(fields or self.fields):
                 self.fields.pop(name)
 
-    class Sideloads(SideLoadableSerializer):
+    class Sideloads(SideloadableSerializer):
         products = NamesOnly(many=True)
         categories = SideloadField(CategorySerializer, source="category")
 
@@ -318,4 +318,9 @@ def test_a_get_object_returning_none(api, data):
     with mock.patch.object(ProductViewSet, "get_object", lambda self: None):
         plain = api.get(path)
         sideloaded = api.get(path, {"sideload": "categories"})
-    assert sideloaded.status_code == plain.status_code
+    assert plain.status_code == sideloaded.status_code == status.HTTP_200_OK
+
+
+def test_head_reads_the_sideload_parameter_as_get_does(api, data):
+    assert api.head(reverse("product-list"), {"sideload": "nope"}).status_code == status.HTTP_400_BAD_REQUEST
+    assert api.head(reverse("product-list"), {"sideload": "categories"}).status_code == status.HTTP_200_OK

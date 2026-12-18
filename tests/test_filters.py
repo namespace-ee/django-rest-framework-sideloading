@@ -2,6 +2,7 @@
 
 from unittest import mock
 
+import pytest
 from django.db import connection
 from django.db.models import Count, Prefetch
 from django.test import override_settings
@@ -10,14 +11,12 @@ from django.urls import reverse
 
 from drf_sideloading.fields import SideloadField
 from drf_sideloading.filters import BaseSideloadFilter
-from drf_sideloading.serializers import SideLoadableSerializer
-from tests.models import Partner, Supplier
+from drf_sideloading.serializers import SideloadableSerializer
+from tests.models import Partner, Supplier, Tag
 from tests.serializers import PartnerSerializer, ProductSerializer, SupplierSerializer
 from tests.serializers import suppliers as supplier_queryset
-from tests.utils import names, tables
+from tests.utils import BOTH, name_serializer, names, tables
 from tests.viewsets import ProductViewSet
-
-BOTH = {"main": "supplier", "backup": "backup_supplier"}
 
 
 class HideSuppliers(BaseSideloadFilter):
@@ -25,7 +24,7 @@ class HideSuppliers(BaseSideloadFilter):
 
     calls = []
 
-    def filter_sideload_queryset(self, request, queryset):
+    def filter_sideload_queryset(self, request, queryset, view):
         self.calls.append(queryset.model)
         return queryset.exclude(name__in=request.query_params.get("hide", "Supplier1").split(","))
 
@@ -37,7 +36,7 @@ class HidingSideloadField(SideloadField):
 def get(api, sideload, fields, **params):
     """GET /product/ with sideloading serializer of the given SideloadFields."""
     attrs = {"products": ProductSerializer(many=True), "Meta": type("Meta", (), {"primary": "products"}), **fields}
-    serializer_class = type("Sideloads", (SideLoadableSerializer,), attrs)
+    serializer_class = type("Sideloads", (SideloadableSerializer,), attrs)
     with mock.patch.object(ProductViewSet, "sideloading_serializer_class", serializer_class):
         response = api.get(reverse("product-list"), {"sideload": sideload, **params})
     assert response.status_code == 200, response.json()
@@ -121,7 +120,7 @@ def test_the_prefetch_sources_of_a_multi_source_sideload_are_narrowed_on_their_o
 
 
 def test_methods_narrow_a_sideload_per_request(api, data):
-    class Sideloads(SideLoadableSerializer):
+    class Sideloads(SideloadableSerializer):
         products = ProductSerializer(many=True)
         suppliers = SideloadField(SupplierSerializer, source=BOTH, queryset=supplier_queryset)
 
@@ -141,7 +140,7 @@ def test_methods_narrow_a_sideload_per_request(api, data):
 
 
 def test_a_field_with_its_own_methods_shares_nothing_with_one_without(api, data):
-    class Sideloads(SideLoadableSerializer):
+    class Sideloads(SideloadableSerializer):
         products = ProductSerializer(many=True)
         suppliers = SideloadField(SupplierSerializer, source="supplier", queryset=supplier_queryset)
         some_suppliers = SideloadField(SupplierSerializer, source="supplier", queryset=supplier_queryset)
@@ -166,7 +165,7 @@ def get_with(api, serializer_class, sideload):
 
 
 def test_overriding_the_source_hook_narrows_every_source(api, data):
-    class Sideloads(SideLoadableSerializer):
+    class Sideloads(SideloadableSerializer):
         products = ProductSerializer(many=True)
         partners = SideloadField(PartnerSerializer)
         suppliers = SideloadField(SupplierSerializer, source=BOTH, queryset=supplier_queryset)
@@ -185,7 +184,7 @@ def test_overriding_the_source_hook_narrows_every_source(api, data):
 def test_a_field_method_narrows_the_field_queryset_once(api, data):
     calls = []
 
-    class Sideloads(SideLoadableSerializer):
+    class Sideloads(SideloadableSerializer):
         products = ProductSerializer(many=True)
         partners = SideloadField(PartnerSerializer, queryset=Partner.objects.annotate(product_count=Count("products")))
 
@@ -201,7 +200,7 @@ def test_a_field_method_narrows_the_field_queryset_once(api, data):
 
 
 def test_a_static_method_can_narrow_a_sideload(api, data):
-    class Sideloads(SideLoadableSerializer):
+    class Sideloads(SideloadableSerializer):
         products = ProductSerializer(many=True)
         partners = SideloadField(PartnerSerializer)
 
@@ -213,3 +212,105 @@ def test_a_static_method_can_narrow_a_sideload(api, data):
             return queryset.filter(name="Partner1")
 
     assert names(get_with(api, Sideloads, "partners")["partners"]) == {"Partner1"}
+
+
+def test_a_field_method_runs_once_with_a_prefetch_source_or_a_source_hook(api, data):
+    calls = []
+    annotated = Partner.objects.annotate(product_count=Count("products"))
+
+    class WithPrefetch(SideloadableSerializer):
+        products = ProductSerializer(many=True)
+        partners = SideloadField(
+            PartnerSerializer,
+            source=Prefetch("partners", queryset=Partner.objects.exclude(name="Partner3")),
+            queryset=annotated,
+        )
+
+        class Meta:
+            primary = "products"
+
+        def get_partners_queryset(self, queryset):
+            calls.append(queryset)
+            return queryset.filter(product_count__gte=1)
+
+    class WithSourceHook(SideloadableSerializer):
+        products = ProductSerializer(many=True)
+        partners = SideloadField(PartnerSerializer, queryset=annotated)
+
+        class Meta:
+            primary = "products"
+
+        def get_partners_queryset(self, queryset):
+            calls.append(queryset)
+            return queryset.filter(product_count__gte=2)
+
+        def get_sideload_source_queryset(self, field, queryset, source_key):
+            return super().get_sideload_source_queryset(field, queryset, source_key)
+
+    assert names(get_with(api, WithPrefetch, "partners")["partners"]) == {"Partner1", "Partner2", "Partner4"}
+    assert len(calls) == 1
+    calls.clear()
+    assert names(get_with(api, WithSourceHook, "partners")["partners"]) == {"Partner2"}
+    assert len(calls) == 1
+
+
+class AllObjects(BaseSideloadFilter):
+    def filter_sideload_queryset(self, request, queryset, view):
+        return queryset
+
+
+def test_backends_and_source_narrowing_start_from_the_field_queryset(api, data):
+    Tag.objects.create(name="Active")
+    Tag.all_objects.create(name="Inactive", active=False)
+    data.products[0].tags.add(*Tag.all_objects.all())
+
+    class Sideloads(SideloadableSerializer):
+        products = ProductSerializer(many=True)
+        # the field's queryset includes the inactive tags; a backend or a source method keeps them
+        tags = SideloadField(name_serializer(Tag), queryset=Tag.all_objects.all(), filter_backends=[AllObjects])
+        tag_sources = SideloadField(name_serializer(Tag), source={"own": "tags"}, queryset=Tag.all_objects.all())
+        # a source method gets the field's queryset, with its annotations
+        busy_partners = SideloadField(
+            PartnerSerializer,
+            source={"own": "partners"},
+            queryset=Partner.objects.annotate(product_count=Count("products")),
+        )
+
+        class Meta:
+            primary = "products"
+
+        def get_tag_sources_own_queryset(self, queryset):
+            return queryset
+
+        def get_busy_partners_own_queryset(self, queryset):
+            return queryset.filter(product_count__gte=2)
+
+    body = get_with(api, Sideloads, "tags,tag_sources,busy_partners")
+    assert names(body["tags"]) == {"Active", "Inactive"}
+    assert names(body["tag_sources"]) == {"Active", "Inactive"}
+    assert names(body["busy_partners"]) == {"Partner2"}
+
+
+def test_a_backend_must_implement_filter_sideload_queryset(api, data):
+    class DrfStyle(BaseSideloadFilter):
+        def filter_queryset(self, request, queryset, view):
+            return queryset.none()
+
+    fields = {"partners": SideloadField(PartnerSerializer, filter_backends=[DrfStyle])}
+    with pytest.raises(NotImplementedError):
+        get(api, "partners", fields)
+
+
+def test_a_backends_distinct_is_left_out_of_its_subquery(api, data):
+    class OnProducts(BaseSideloadFilter):
+        def filter_sideload_queryset(self, request, queryset, view):
+            return queryset.filter(products__name__startswith="Product").distinct()
+
+    fields = {"partners": SideloadField(PartnerSerializer, filter_backends=[OnProducts])}
+    with CaptureQueriesContext(connection) as queries:
+        body = get(api, "partners", fields)
+    assert names(body["partners"]) == {"Partner1", "Partner2", "Partner3", "Partner4"}
+    sideload = next(
+        query["sql"] for query in queries.captured_queries if '"tests_partner"."id" IN (SELECT' in query["sql"]
+    )
+    assert "DISTINCT" not in sideload
