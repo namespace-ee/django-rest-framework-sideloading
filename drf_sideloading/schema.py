@@ -22,7 +22,9 @@ class SideloadingAutoSchema(AutoSchema):
         return self.method == "GET" and (action is None or action in self.view.sideloading_actions)
 
     def get_sideloading_serializer_class(self):
-        return self.view.get_sideloading_serializer_class(request=getattr(self.view, "request", None))
+        serializer_class = self.view.get_sideloading_serializer_class(request=getattr(self.view, "request", None))
+        self.view.check_sideloading_serializer_class(serializer_class)
+        return serializer_class
 
     def get_override_parameters(self):
         parameters = super().get_override_parameters()

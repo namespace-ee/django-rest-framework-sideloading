@@ -14,6 +14,20 @@ from drf_sideloading.serializers import UPGRADE, SideLoadableSerializer
 REMOVED_METHODS = {
     "add_sideloading_prefetch_filter": "limit sideloads with filter backends on their SideloadFields",
     "get_sideloading_serializer_context": "the sideloading serializer gets the view's get_serializer_context()",
+    **dict.fromkeys(
+        [
+            "add_sideloading_prefetches",
+            "filter_related_objects",
+            "get_sideloadable_object_as_queryset",
+            "get_sideloadable_page",
+            "get_sideloadable_page_from_queryset",
+            "get_sideloadable_queryset",
+            "get_sideloading_field_sources",
+            "get_source_from_prefetch",
+            "initialize_serializer",
+        ],
+        "sideloading works through get_serializer(), and each sideload loads as its SideloadField says",
+    ),
 }
 
 
@@ -123,6 +137,8 @@ class SideloadableRelationsMixin:
             return None
 
         serializer_class = self.get_sideloading_serializer_class(request=request)
+        # one chosen per request is checked here, before its fields are read
+        self.check_sideloading_serializer_class(serializer_class)
         fields = {name: field for name, field in serializer_class._declared_fields.items()}
         fields.pop(serializer_class.Meta.primary, None)
 

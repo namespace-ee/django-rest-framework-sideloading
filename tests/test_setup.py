@@ -141,7 +141,6 @@ def test_method_names_that_collide_are_refused():
     assert "Sideloads.sideload: its name is taken" in message
 
 
-@pytest.mark.xfail(strict=True, reason="review S2")
 def test_more_view_methods_of_2x_are_refused():
     for method in ("get_sideloadable_page", "filter_related_objects", "initialize_serializer"):
         message = refused(
@@ -151,7 +150,6 @@ def test_more_view_methods_of_2x_are_refused():
         assert f"{method}() is not supported since drf-sideloading 3.0" in message
 
 
-@pytest.mark.xfail(strict=True, reason="review S2")
 def test_a_2x_sideloading_serializer_chosen_per_request_gets_the_upgrade_message(api, data):
     from unittest import mock
 
