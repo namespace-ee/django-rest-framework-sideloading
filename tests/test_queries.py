@@ -215,7 +215,7 @@ class PartnerWithCount(serializers.ModelSerializer):
 
 
 class NotPartner1(BaseSideloadFilter):
-    def filter_sideload_queryset(self, request, queryset):
+    def filter_sideload_queryset(self, request, queryset, view):
         return queryset.exclude(name="Partner1")
 
 

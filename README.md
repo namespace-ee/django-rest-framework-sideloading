@@ -156,7 +156,7 @@ from drf_sideloading.filters import BaseSideloadFilter
 
 
 class ReadableFilter(BaseSideloadFilter):
-    def filter_sideload_queryset(self, request, queryset):
+    def filter_sideload_queryset(self, request, queryset, view):
         return queryset.filter(organization=request.user.organization)
 
 

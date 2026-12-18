@@ -26,7 +26,7 @@ class HideSuppliers(BaseSideloadFilter):
 
     calls = []
 
-    def filter_sideload_queryset(self, request, queryset):
+    def filter_sideload_queryset(self, request, queryset, view):
         self.calls.append(queryset.model)
         return queryset.exclude(name__in=request.query_params.get("hide", "Supplier1").split(","))
 
@@ -257,7 +257,7 @@ def test_a_field_method_runs_once_with_a_prefetch_source_or_a_source_hook(api, d
 
 
 class AllObjects(BaseSideloadFilter):
-    def filter_sideload_queryset(self, request, queryset, view=None):
+    def filter_sideload_queryset(self, request, queryset, view):
         return queryset
 
 
@@ -293,7 +293,6 @@ def test_backends_and_source_narrowing_start_from_the_field_queryset(api, data):
     assert names(body["busy_partners"]) == {"Partner2"}
 
 
-@pytest.mark.xfail(strict=True, reason="round 2 B4")
 def test_a_backend_must_implement_filter_sideload_queryset(api, data):
     class DrfStyle(BaseSideloadFilter):
         def filter_queryset(self, request, queryset, view):
@@ -307,7 +306,7 @@ def test_a_backend_must_implement_filter_sideload_queryset(api, data):
 @pytest.mark.xfail(strict=True, reason="round 2 P2")
 def test_a_backends_distinct_is_left_out_of_its_subquery(api, data):
     class OnProducts(BaseSideloadFilter):
-        def filter_sideload_queryset(self, request, queryset, view=None):
+        def filter_sideload_queryset(self, request, queryset, view):
             return queryset.filter(products__name__startswith="Product").distinct()
 
     fields = {"partners": SideloadField(PartnerSerializer, filter_backends=[OnProducts])}

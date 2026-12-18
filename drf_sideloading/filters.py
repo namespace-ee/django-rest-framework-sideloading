@@ -6,13 +6,18 @@ class BaseSideloadFilter:
     manager if it has none, without its prefetches; narrowing that doesn't depend on the request belongs in the field's
     queryset or in a Prefetch source. So its result is the same for every field declared with that queryset, and it is
     computed once per request.
+
+    It is not a DRF filter backend: those filter the view's own queryset, from filter_queryset(request, queryset, view).
     """
 
-    def filter_sideload_queryset(self, request, queryset):
-        return queryset
+    def filter_sideload_queryset(self, request, queryset, view):
+        """The objects of the queryset the sideload may return, for this request and view."""
+        raise NotImplementedError(
+            f"{type(self).__name__} must implement filter_sideload_queryset(request, queryset, view)"
+        )
 
 
-def filter_queryset(request, queryset, filter_backends, declared, key):
+def filter_queryset(request, view, queryset, filter_backends, declared, key):
     """
     The queryset limited by the filter backends: queryset.filter(pk__in=<the backends' result>).
 
@@ -30,6 +35,6 @@ def filter_queryset(request, queryset, filter_backends, declared, key):
     if key not in cache:
         objects = declared
         for backend in filter_backends:
-            objects = backend().filter_sideload_queryset(request, objects)
+            objects = backend().filter_sideload_queryset(request, objects, view)
         cache[key] = objects.values("pk")
     return queryset.filter(pk__in=cache[key])

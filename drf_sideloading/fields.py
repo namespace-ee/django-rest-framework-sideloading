@@ -176,6 +176,7 @@ class SideloadField(serializers.Field):
         queryset = queryset.prefetch_related(None)
         queryset = filter_queryset(
             self.context.get("request"),
+            self.context.get("view"),
             queryset,
             self.get_filter_backends(),
             # the backends filter the declared queryset, with its manager and annotations, without its prefetches
