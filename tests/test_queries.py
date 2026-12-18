@@ -12,7 +12,17 @@ from rest_framework import serializers
 from drf_sideloading.fields import SideloadField
 from drf_sideloading.filters import BaseSideloadFilter
 from drf_sideloading.serializers import SideLoadableSerializer
-from tests.models import Category, Partner, Product, Supplier
+from tests.models import (
+    Brand,
+    Category,
+    Partner,
+    PartnerProxy,
+    PreferredPartner,
+    Product,
+    ProductMetadata,
+    Supplier,
+    Tag,
+)
 from tests.serializers import PartnerSerializer, ProductMetadataSerializer, SupplierSerializer
 from tests.serializers import suppliers as supplier_queryset
 from tests.utils import names, tables
@@ -249,3 +259,104 @@ def test_a_sideload_with_a_method_isnt_reused(api, data):
     ):
         response = api.get(reverse("product-list"), {"sideload": "partners"})
     assert names(response.json()["partners"]) == {"Partner1", "Partner2", "Partner3"}
+
+
+@pytest.mark.xfail(strict=True, reason="review F5")
+def test_a_nested_lookup_ending_in_a_foreign_key_to_another_field(api, data):
+    # each brand's number is the other brand's primary key
+    first = Brand.objects.create(number=2, name="Brand1")
+    Brand.objects.create(number=1, name="Brand2")
+    Product.objects.filter(pk=data.products[0].pk).update(brand=first)
+    brands = name_serializer(Brand)
+    body, _ = get(api, "brands", {"brands": SideloadField(brands, source="products__brand")}, view=CategoryViewSet)
+    assert names(body["brands"]) == {"Brand1"}
+    body, _ = get(api, "brands", {"brands": SideloadField(brands, source="brand")})
+    assert names(body["brands"]) == {"Brand1"}
+
+
+@pytest.mark.xfail(strict=True, reason="review F6")
+def test_a_missing_reverse_one_to_one_is_reused_as_missing(api, data):
+    ProductMetadata.objects.filter(product=data.products[0]).delete()
+    fields = {"metadata": SideloadField(ProductMetadataSerializer)}
+    for queryset in (Product.objects.select_related("metadata"), Product.objects.prefetch_related("metadata")):
+        _, view_queries = get(api, None, {}, queryset=queryset)
+        body, queried = get(api, "metadata", fields, queryset=queryset)
+        assert len(body["metadata"]) == 3
+        assert queried == view_queries
+
+
+@pytest.mark.xfail(strict=True, reason="review F6")
+def test_a_plain_lookup_through_a_filtered_prefetch_isnt_reused(api, data):
+    filtered = Prefetch("partners", queryset=Partner.objects.filter(name="Partner1"))
+    for queryset in (
+        Product.objects.prefetch_related(filtered, "partners__products"),
+        Product.objects.prefetch_related(Prefetch("category__products", queryset=Product.objects.none())),
+    ):
+        fields = {
+            "partners": SideloadField(PartnerSerializer),
+            "category_products": SideloadField(ProductName, source="category__products"),
+        }
+        body, _ = get(api, "partners,category_products", fields, queryset=queryset)
+        assert names(body["partners"]) == {"Partner1", "Partner2", "Partner3", "Partner4"}
+        assert names(body["category_products"]) == {"Product1", "Product2", "Product3", "Product4"}
+
+
+@pytest.mark.xfail(strict=True, reason="review F6")
+def test_reused_objects_must_be_of_the_sideloads_model(api, data):
+    preferred = PreferredPartner.objects.create(name="Preferred", discount=5)
+    data.products[1].partners.add(preferred)
+
+    class PartnerProxySerializer(serializers.ModelSerializer):
+        shout = serializers.ReadOnlyField()
+
+        class Meta:
+            model = PartnerProxy
+            fields = ["name", "shout"]
+
+    fields = {
+        "preferred": SideloadField(name_serializer(PreferredPartner, "discount"), source="partners"),
+        "proxies": SideloadField(PartnerProxySerializer, source="partners"),
+    }
+    body, _ = get(api, "preferred,proxies", fields, queryset=Product.objects.prefetch_related("partners"))
+    assert body["preferred"] == [{"name": "Preferred", "discount": 5}]
+    assert {partner["shout"] for partner in body["proxies"]} == {
+        "PARTNER1",
+        "PARTNER2",
+        "PARTNER3",
+        "PARTNER4",
+        "PREFERRED",
+    }
+
+
+@pytest.mark.xfail(strict=True, reason="review F6")
+def test_the_field_querysets_prefetches_apply_to_reused_objects(api, data):
+    first_products = Prefetch("products", queryset=Product.objects.filter(name="Product1"))
+    field = SideloadField(
+        name_serializer(Partner, "products"),
+        source="partners",
+        queryset=Partner.objects.prefetch_related(first_products),
+    )
+    body, _ = get(api, "partners", {"partners": field}, queryset=Product.objects.prefetch_related("partners__products"))
+    products = {partner["name"]: partner["products"] for partner in body["partners"]}
+    assert products == {
+        "Partner1": [data.products[0].pk],
+        "Partner2": [data.products[0].pk],
+        "Partner3": [],
+        "Partner4": [data.products[0].pk],
+    }
+
+
+@pytest.mark.xfail(strict=True, reason="review F6")
+def test_a_queryset_of_another_manager_isnt_reused(api, data):
+    active, inactive = Tag.objects.create(name="Active"), Tag.all_objects.create(name="Inactive", active=False)
+    data.products[0].tags.add(active, inactive)
+    field = SideloadField(name_serializer(Tag), source="tags", queryset=Tag.all_objects.all())
+    body, _ = get(api, "tags", {"tags": field}, queryset=Product.objects.prefetch_related("tags"))
+    assert names(body["tags"]) == {"Active", "Inactive"}
+
+
+@pytest.mark.xfail(strict=True, reason="review F6")
+def test_objects_with_deferred_fields_arent_reused(api, data):
+    queryset = Product.objects.select_related("supplier").only("name", "supplier__id")
+    _, queried = get(api, "suppliers", REUSABLE, queryset=queryset)
+    assert queried.count("tests_supplier") == 1

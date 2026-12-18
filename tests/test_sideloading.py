@@ -2,10 +2,13 @@
 
 from unittest import mock
 
+import pytest
 from django.urls import reverse
 from rest_framework import serializers, status
-from rest_framework.permissions import BasePermission
+from rest_framework.filters import BaseFilterBackend
+from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.renderers import BrowsableAPIRenderer, JSONRenderer
+from rest_framework.test import APIRequestFactory
 
 from drf_sideloading.fields import SideloadField
 from drf_sideloading.serializers import SideLoadableSerializer
@@ -251,3 +254,73 @@ def test_the_mixin_after_the_drf_classes_doesnt_sideload(api, data):
     assert isinstance(response.json(), list)
     response = api.get(reverse("productwrongmixinorder-detail", args=[data.products[0].pk]), {"sideload": "categories"})
     assert list(response.json()) == ["name", "category", "supplier", "partners", "metadata"]
+
+
+@pytest.mark.xfail(strict=True, reason="review F3")
+def test_a_view_whose_filtering_returns_a_list(api, data):
+    class ListFilter(BaseFilterBackend):
+        def filter_queryset(self, request, queryset, view):
+            return list(queryset)
+
+    with mock.patch.object(ProductViewSet, "filter_backends", [ListFilter]):
+        assert api.get(reverse("product-list")).status_code == status.HTTP_200_OK
+        response = api.get(reverse("product-list"), {"sideload": "partners"})
+    assert names(response.json()["partners"]) == {"Partner1", "Partner2", "Partner3", "Partner4"}
+
+
+@pytest.mark.xfail(strict=True, reason="review F7")
+def test_the_views_get_serializer_arguments_reach_the_primary_serializer(data):
+    class NamesOnly(ProductSerializer):
+        """DRF's dynamic fields pattern: the fields to render are an argument."""
+
+        def __init__(self, *args, fields=None, **kwargs):
+            super().__init__(*args, **kwargs)
+            for name in set(self.fields) - set(fields or self.fields):
+                self.fields.pop(name)
+
+    class Sideloads(SideLoadableSerializer):
+        products = NamesOnly(many=True)
+        categories = SideloadField(CategorySerializer, source="category")
+
+        class Meta:
+            primary = "products"
+
+    class View(ProductViewSet):
+        serializer_class = NamesOnly
+        sideloading_serializer_class = Sideloads
+
+        def get_serializer(self, *args, **kwargs):
+            return super().get_serializer(*args, fields=["name"], **kwargs)
+
+    view = View.as_view({"get": "list"})
+    for params in ({}, {"sideload": "categories"}):
+        response = view(APIRequestFactory().get("/", params, HTTP_ACCEPT="application/json; version=1.0"))
+        assert response.status_code == status.HTTP_200_OK
+        products = response.data if not params else response.data["products"]
+        assert [list(product) for product in products] == [["name"]] * 4
+
+
+@pytest.mark.xfail(strict=True, reason="review S5")
+def test_the_browsable_api_shows_a_sideloaded_detail_page_the_forms_a_plain_one_shows(api, data):
+    class ReadOnlyObjects(BasePermission):
+        def has_object_permission(self, request, view, obj):
+            return request.method in SAFE_METHODS
+
+    path = reverse("product-detail", args=[data.products[0].pk])
+    with (
+        mock.patch.object(ProductViewSet, "renderer_classes", (BrowsableAPIRenderer, JSONRenderer)),
+        mock.patch.object(ProductViewSet, "permission_classes", (ReadOnlyObjects,)),
+    ):
+        plain = api.get(path, HTTP_ACCEPT="text/html")
+        sideloaded = api.get(path, {"sideload": "categories"}, HTTP_ACCEPT="text/html")
+    assert b"deleteModal" not in plain.content
+    assert b"deleteModal" not in sideloaded.content
+
+
+@pytest.mark.xfail(strict=True, reason="review S8")
+def test_a_get_object_returning_none(api, data):
+    path = reverse("product-detail", args=[data.products[0].pk])
+    with mock.patch.object(ProductViewSet, "get_object", lambda self: None):
+        plain = api.get(path)
+        sideloaded = api.get(path, {"sideload": "categories"})
+    assert sideloaded.status_code == plain.status_code

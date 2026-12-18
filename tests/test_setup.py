@@ -2,12 +2,13 @@
 
 import pytest
 from django.core.exceptions import ImproperlyConfigured
+from django.db.models import Prefetch
 from rest_framework import serializers, viewsets
 
 from drf_sideloading.fields import SideloadField
 from drf_sideloading.mixins import SideloadableRelationsMixin
 from drf_sideloading.serializers import SideLoadableSerializer
-from tests.models import Product
+from tests.models import Partner, PartnerProxy, PreferredPartner, Product, Supplier
 from tests.serializers import CategorySerializer, ProductSerializer
 
 
@@ -87,3 +88,84 @@ def test_view_methods_of_2x_are_refused():
 def test_a_sideloadable_serializer_with_many_is_refused():
     with pytest.raises(NotImplementedError):
         sideloads(categories=SideloadField(CategorySerializer, source="category"))([], many=True)
+
+
+def named(model, *fields):
+    meta = type("Meta", (), {"model": model, "fields": ["name", *fields]})
+    return type(f"{model.__name__}Serializer", (serializers.ModelSerializer,), {"Meta": meta})
+
+
+@pytest.mark.xfail(strict=True, reason="review F4")
+def test_a_source_must_lead_to_the_serializers_model():
+    message = refused(sideloads(categories=SideloadField(CategorySerializer, source="supplier")))
+    assert "Sideloads.categories: its source 'supplier' leads to Supplier, not to Category" in message
+    message = refused(sideloads(suppliers=SideloadField(named(Supplier), source={"main": "supplier", "b": "category"})))
+    assert "Sideloads.suppliers: its source 'category' leads to Category, not to Supplier" in message
+
+
+@pytest.mark.xfail(strict=True, reason="review F4")
+def test_a_misspelled_source_is_refused():
+    message = refused(sideloads(categories=SideloadField(CategorySerializer, source="categroy")))
+    assert "Sideloads.categories: its source 'categroy' is not a relation of Product" in message
+    message = refused(sideloads(names=SideloadField(CategorySerializer, source="name")))
+    assert "Sideloads.names: its source 'name' is not a relation of Product" in message
+
+
+def test_a_parent_child_or_proxy_model_of_the_source_is_accepted():
+    view_with(sideloads(preferred=SideloadField(named(PreferredPartner), source="partners")))()
+    view_with(sideloads(proxies=SideloadField(named(PartnerProxy), source="partners")))()
+
+
+@pytest.mark.xfail(strict=True, reason="review F4")
+def test_the_querysets_must_be_of_the_serializers_model():
+    field = SideloadField(CategorySerializer, source="category", queryset=Supplier.objects.all())
+    assert "Sideloads.categories: its queryset is of Supplier, not of Category" in refused(sideloads(categories=field))
+    field = SideloadField(CategorySerializer, source=Prefetch("category", queryset=Supplier.objects.all()))
+    assert "Sideloads.categories: its source 'category' has a queryset of Supplier" in refused(
+        sideloads(categories=field)
+    )
+
+
+@pytest.mark.xfail(strict=True, reason="review S4")
+def test_a_sliced_prefetch_source_is_refused():
+    field = SideloadField(named(Partner), source=Prefetch("partners", queryset=Partner.objects.all()[:2]))
+    assert "can't be sliced" in refused(sideloads(partners=field))
+
+
+@pytest.mark.xfail(strict=True, reason="review S3")
+def test_method_names_that_collide_are_refused():
+    both = {"main": "supplier", "backup": "backup_supplier"}
+    message = refused(
+        sideloads(
+            suppliers=SideloadField(named(Supplier), source=both),
+            suppliers_main=SideloadField(named(Supplier), source="supplier"),
+        )
+    )
+    assert "get_suppliers_main_queryset() would narrow both Sideloads.suppliers_main and the source 'main'" in message
+    message = refused(sideloads(sideload=SideloadField(CategorySerializer, source="category")))
+    assert "Sideloads.sideload: its name is taken" in message
+
+
+@pytest.mark.xfail(strict=True, reason="review S2")
+def test_more_view_methods_of_2x_are_refused():
+    for method in ("get_sideloadable_page", "filter_related_objects", "initialize_serializer"):
+        message = refused(
+            sideloads(categories=SideloadField(CategorySerializer, source="category")),
+            **{method: lambda self, *args: None},
+        )
+        assert f"{method}() is not supported since drf-sideloading 3.0" in message
+
+
+@pytest.mark.xfail(strict=True, reason="review S2")
+def test_a_2x_sideloading_serializer_chosen_per_request_gets_the_upgrade_message(api, data):
+    from unittest import mock
+
+    from django.urls import reverse
+
+    from tests.viewsets import ProductViewSet
+
+    old = sideloads(categories=CategorySerializer(source="category", many=True))
+    for sideload in ("categories", "categories[a]"):
+        with mock.patch.object(ProductViewSet, "get_sideloading_serializer_class", lambda self, request=None: old):
+            with pytest.raises(ImproperlyConfigured, match="since drf-sideloading 3.0 a sideload is a SideloadField"):
+                api.get(reverse("product-list"), {"sideload": sideload})

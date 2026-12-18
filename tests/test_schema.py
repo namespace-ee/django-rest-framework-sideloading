@@ -166,3 +166,36 @@ def test_sideloaded_responses_can_be_described():
         from drf_spectacular.validation import validate_schema
 
         validate_schema(schema)
+
+
+@pytest.mark.xfail(strict=True, reason="review F9")
+@pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
+@override_settings(REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema"})
+def test_the_sideloads_are_one_comma_separated_value():
+    from tests.viewsets import ListOnlyProductViewSet
+
+    sideload = next(
+        p for p in schema_of(ListOnlyProductViewSet)["/product/"]["get"]["parameters"] if p["name"] == "sideload"
+    )
+    # ?sideload=categories,partners, not ?sideload=categories&sideload=partners
+    assert sideload["style"] == "form"
+    assert sideload["explode"] is False
+
+
+@pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
+@override_settings(
+    REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema"},
+    DRF_SIDELOADING={"SCHEMA_INCLUDE_SIDELOADED_RESPONSES": True},
+)
+@pytest.mark.xfail(strict=True, reason="review S1")
+def test_the_sideloaded_response_component_is_named_as_drf_spectacular_names_serializers():
+    from drf_spectacular.utils import extend_schema_serializer
+
+    from tests.serializers import ProductSideloadableSerializer
+    from tests.viewsets import ListOnlyProductViewSet
+
+    renamed = extend_schema_serializer(component_name="ProductsWithRelations")(
+        type("ProductSideloadableSerializer", (ProductSideloadableSerializer,), {})
+    )
+    paths = schema_of(type("View", (ListOnlyProductViewSet,), {"sideloading_serializer_class": renamed}))
+    assert response_schema(paths, "/product/")["oneOf"][1] == {"$ref": "#/components/schemas/ProductsWithRelations"}

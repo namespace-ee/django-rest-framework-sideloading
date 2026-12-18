@@ -2,8 +2,9 @@
 
 from unittest import mock
 
+import pytest
 from django.db import connection
-from django.db.models import Prefetch
+from django.db.models import Count, Prefetch
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -11,8 +12,8 @@ from django.urls import reverse
 from drf_sideloading.fields import SideloadField
 from drf_sideloading.filters import BaseSideloadFilter
 from drf_sideloading.serializers import SideLoadableSerializer
-from tests.models import Supplier
-from tests.serializers import ProductSerializer, SupplierSerializer
+from tests.models import Partner, Supplier
+from tests.serializers import PartnerSerializer, ProductSerializer, SupplierSerializer
 from tests.serializers import suppliers as supplier_queryset
 from tests.utils import names, tables
 from tests.viewsets import ProductViewSet
@@ -156,3 +157,63 @@ def test_a_field_with_its_own_methods_shares_nothing_with_one_without(api, data)
         body = api.get(reverse("product-list"), {"sideload": "suppliers,some_suppliers"}).json()
     assert names(body["suppliers"]) == {"Supplier1", "Supplier2", "Supplier3", "Supplier4"}
     assert names(body["some_suppliers"]) == {"Supplier1"}
+
+
+def get_with(api, serializer_class, sideload):
+    with mock.patch.object(ProductViewSet, "sideloading_serializer_class", serializer_class):
+        response = api.get(reverse("product-list"), {"sideload": sideload})
+    assert response.status_code == 200, response.json()
+    return response.json()
+
+
+@pytest.mark.xfail(strict=True, reason="review F1")
+def test_overriding_the_source_hook_narrows_every_source(api, data):
+    class Sideloads(SideLoadableSerializer):
+        products = ProductSerializer(many=True)
+        partners = SideloadField(PartnerSerializer)
+        suppliers = SideloadField(SupplierSerializer, source=BOTH, queryset=supplier_queryset)
+
+        class Meta:
+            primary = "products"
+
+        def get_sideload_source_queryset(self, field, queryset, source_key):
+            return queryset.exclude(name__in=["Partner1", "Supplier1"])
+
+    body = get_with(api, Sideloads, "partners,suppliers")
+    assert names(body["partners"]) == {"Partner2", "Partner3", "Partner4"}
+    assert names(body["suppliers"]) == {"Supplier2", "Supplier3", "Supplier4"}
+
+
+@pytest.mark.xfail(strict=True, reason="review F2")
+def test_a_field_method_narrows_the_field_queryset_once(api, data):
+    calls = []
+
+    class Sideloads(SideLoadableSerializer):
+        products = ProductSerializer(many=True)
+        partners = SideloadField(PartnerSerializer, queryset=Partner.objects.annotate(product_count=Count("products")))
+
+        class Meta:
+            primary = "products"
+
+        def get_partners_queryset(self, queryset):
+            calls.append(queryset)
+            return queryset.filter(product_count__gte=2)
+
+    assert names(get_with(api, Sideloads, "partners")["partners"]) == {"Partner2"}
+    assert len(calls) == 1
+
+
+@pytest.mark.xfail(strict=True, reason="review S3")
+def test_a_static_method_can_narrow_a_sideload(api, data):
+    class Sideloads(SideLoadableSerializer):
+        products = ProductSerializer(many=True)
+        partners = SideloadField(PartnerSerializer)
+
+        class Meta:
+            primary = "products"
+
+        @staticmethod
+        def get_partners_queryset(queryset):
+            return queryset.filter(name="Partner1")
+
+    assert names(get_with(api, Sideloads, "partners")["partners"]) == {"Partner1"}
