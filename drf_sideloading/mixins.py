@@ -14,12 +14,14 @@ class SideloadableRelationsMixin:
     Sideloading for a view: ?sideload=categories,suppliers adds the objects related to the primary objects to the
     response, rendered with sideloading_serializer_class.
 
-    It works through get_serializer(): DRF's own list() and retrieve(), pagination included, and any other GET action
-    that renders with get_serializer(), sideload without changes. Put it before the view's DRF classes.
+    It works through get_serializer(): DRF's own list() and retrieve(), pagination included, sideload without changes.
+    Only the actions in sideloading_actions sideload; a view without actions (a generic APIView) sideloads on every GET.
+    A get_serializer() call with data, to validate input, never sideloads. Put the mixin before the view's DRF classes.
     """
 
     sideloading_query_param_name = "sideload"
     sideloading_serializer_class = None
+    sideloading_actions = ("list", "retrieve")
 
     if importlib.util.find_spec("drf_spectacular") is not None:
         from drf_sideloading.schema import SideloadingAutoSchema
@@ -69,6 +71,9 @@ class SideloadableRelationsMixin:
         The sideloading serializer when the request asks for sideloads, else the view's own serializer. The primary
         objects are the instance the view passes: a page or queryset with many=True, a single object otherwise.
         """
+        action = getattr(self, "action", None)
+        if "data" in kwargs or (action is not None and action not in self.sideloading_actions):
+            return super().get_serializer(*args, **kwargs)
         relations_to_sideload = self.get_relations_to_sideload(self.request)
         if not relations_to_sideload:
             return super().get_serializer(*args, **kwargs)
