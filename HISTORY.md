@@ -23,6 +23,9 @@ setup stops the view when it is created, with what to change. See [Upgrading fro
 - The mixin sideloads through `get_serializer()`, so DRF's own `list()` and `retrieve()`, pagination included, work
   unchanged. `sideloading_actions` sets which actions sideload: `list` and `retrieve` by default
 - The browsable API no longer checks object permissions on all the primary objects of a sideloaded response
+- With drf-spectacular, the `sideload` parameter is documented only on the actions that sideload, next to the view's
+  own parameters. `DRF_SIDELOADING["SCHEMA_INCLUDE_SIDELOADED_RESPONSES"]` documents their responses as the plain
+  response or the sideloaded one
 - Python 3.15 is supported, with Django 6.1
 
 ### Upgrading from 2.x

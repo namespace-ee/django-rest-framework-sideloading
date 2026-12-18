@@ -267,6 +267,24 @@ class ProductViewSet(SideloadableRelationsMixin, viewsets.ModelViewSet):
 
 A setup that can't work, including a 2.x one, stops the view when it is created, with what to change.
 
+## API schema
+
+With [drf-spectacular](https://github.com/tfranzel/drf-spectacular) installed, the `sideload` parameter is documented on
+the actions that sideload, with its choices and an example for each multi-source sideload.
+
+Their responses stay documented as the plain ones: OpenAPI describes one response per status code, not one per query
+parameter. To document them as the plain response or the sideloaded one, turn it on:
+
+```python
+DRF_SIDELOADING = {
+    "SCHEMA_INCLUDE_SIDELOADED_RESPONSES": True,
+}
+```
+
+Each such response becomes a `oneOf`: the plain response, or an object with the primary objects and each sideload,
+named after the sideloading serializer (`ProductSideloadable`). Code generated from the schema then gets a union type
+and has to tell the two apart.
+
 ## Example Project
 
 Directory `example` contains an example project using django rest framework sideloading library. You can set it up and run it locally using following commands:

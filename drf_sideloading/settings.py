@@ -14,6 +14,8 @@ from django.utils.module_loading import import_string
 DEFAULTS = {
     # filter backends for the SideloadFields that don't set filter_backends themselves: dotted paths or classes
     "DEFAULT_FILTER_BACKENDS": [],
+    # document the responses of the actions that sideload as the plain response or the sideloaded one (drf-spectacular)
+    "SCHEMA_INCLUDE_SIDELOADED_RESPONSES": False,
 }
 
 

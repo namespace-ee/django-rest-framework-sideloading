@@ -1,21 +1,34 @@
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.openapi import AutoSchema
+from drf_spectacular.plumbing import ResolvedComponent, build_array_type, build_object_type
 from drf_spectacular.utils import (
     OpenApiExample,
     OpenApiParameter,
     OpenApiTypes,
 )
 
+from drf_sideloading.settings import get_setting
+
 
 class SideloadingAutoSchema(AutoSchema):
-    """Documents the sideload query parameter of the actions that sideload, next to the view's own parameters."""
+    """
+    Documents the sideload query parameter of the actions that sideload, next to the view's own parameters. With
+    DRF_SIDELOADING["SCHEMA_INCLUDE_SIDELOADED_RESPONSES"], their responses are documented as the plain response or
+    the sideloaded one: a oneOf, which code generated from the schema has to tell apart.
+    """
+
+    def sideloads(self):
+        action = getattr(self.view, "action", None)
+        return self.method == "GET" and (action is None or action in self.view.sideloading_actions)
+
+    def get_sideloading_serializer_class(self):
+        return self.view.get_sideloading_serializer_class(request=getattr(self.view, "request", None))
 
     def get_override_parameters(self):
         parameters = super().get_override_parameters()
-        action = getattr(self.view, "action", None)
-        if self.method != "GET" or (action is not None and action not in self.view.sideloading_actions):
+        if not self.sideloads():
             return parameters
-        serializer_class = self.view.get_sideloading_serializer_class(request=getattr(self.view, "request", None))
+        serializer_class = self.get_sideloading_serializer_class()
         fields = {
             name: field
             for name, field in serializer_class._declared_fields.items()
@@ -53,3 +66,35 @@ class SideloadingAutoSchema(AutoSchema):
                 examples=examples,
             ),
         ]
+
+    def _get_response_for_code(self, serializer, status_code, media_types=None, direction="response"):
+        response = super()._get_response_for_code(serializer, status_code, media_types, direction)
+        if not (
+            get_setting("SCHEMA_INCLUDE_SIDELOADED_RESPONSES") and self.sideloads() and "200" <= status_code < "300"
+        ):
+            return response
+        sideloaded = self.get_sideloaded_response_schema()
+        for content in response.get("content", {}).values():
+            content["schema"] = {"oneOf": [content["schema"], sideloaded]}
+        return response
+
+    def get_sideloaded_response_schema(self):
+        """
+        The response to a sideloading request: an object with a list of the primary objects and a list for each
+        sideload, a component named after the sideloading serializer; in a paginated list, the page's results.
+        """
+        serializer_class = self.get_sideloading_serializer_class()
+        primary = serializer_class.Meta.primary
+        properties = {}
+        for name, field in serializer_class._declared_fields.items():
+            serializer = field.child if name == primary else field.serializer_class()
+            properties[name] = build_array_type(self.resolve_serializer(serializer, "response").ref)
+        component = ResolvedComponent(
+            name=serializer_class.__name__.removesuffix("Serializer"),
+            type=ResolvedComponent.SCHEMA,
+            object=serializer_class,
+            schema=build_object_type(properties=properties, required=[primary]),
+        )
+        self.registry.register_on_missing(component)
+        paginator = self._get_paginator() if self._is_list_view() else None
+        return paginator.get_paginated_response_schema(component.ref) if paginator else component.ref

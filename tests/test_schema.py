@@ -97,3 +97,72 @@ def test_the_views_own_parameters_and_query_parameter_name_are_kept():
             return super().list(request, *args, **kwargs)
 
     assert parameter_names(schema_of(View), "/product/") == ["color", "include"]
+
+
+def response_schema(paths, path):
+    return paths[path]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
+
+
+SIDELOADED = {"$ref": "#/components/schemas/ProductSideloadable"}
+
+
+@pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
+@override_settings(REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema"})
+def test_responses_are_the_plain_ones_by_default():
+    from tests.viewsets import ListOnlyProductViewSet
+
+    paths = schema_of(ListOnlyProductViewSet)
+    assert response_schema(paths, "/product/") == {"type": "array", "items": {"$ref": "#/components/schemas/Product"}}
+
+
+@pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
+@override_settings(
+    REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema"},
+    DRF_SIDELOADING={"SCHEMA_INCLUDE_SIDELOADED_RESPONSES": True},
+)
+def test_sideloaded_responses_can_be_described():
+    from drf_spectacular.generators import SchemaGenerator
+    from rest_framework.routers import SimpleRouter
+
+    from tests.viewsets import PagedProductViewSet, ProductViewSet
+
+    unversioned = {
+        "versioning_class": None,
+        "get_sideloading_serializer_class": SideloadableRelationsMixin.get_sideloading_serializer_class,
+    }
+    router = SimpleRouter()
+    router.register("product", type("View", (ProductViewSet,), unversioned), basename="product")
+    router.register("paged", type("Paged", (PagedProductViewSet,), unversioned), basename="paged")
+    schema = SchemaGenerator(patterns=router.urls).get_schema(request=None, public=True)
+    paths = schema["paths"]
+
+    product = {"$ref": "#/components/schemas/Product"}
+    assert response_schema(paths, "/product/") == {"oneOf": [{"type": "array", "items": product}, SIDELOADED]}
+    assert response_schema(paths, "/product/{id}/") == {"oneOf": [product, SIDELOADED]}
+    paged = response_schema(paths, "/paged/")
+    assert paged["oneOf"][0] == {"$ref": "#/components/schemas/PaginatedProductList"}
+    assert paged["oneOf"][1]["properties"]["results"] == SIDELOADED
+    # only the actions that sideload
+    assert "oneOf" not in response_schema(paths, "/product/names/")
+
+    sideloaded = schema["components"]["schemas"]["ProductSideloadable"]
+    assert sideloaded["required"] == ["products"]
+    assert sideloaded["properties"]["products"] == {"type": "array", "items": product}
+    assert sideloaded["properties"]["categories"] == {
+        "type": "array",
+        "items": {"$ref": "#/components/schemas/Category"},
+    }
+    assert list(sideloaded["properties"]) == [
+        "products",
+        "categories",
+        "main_suppliers",
+        "backup_suppliers",
+        "partners",
+        "combined_suppliers",
+        "metadata",
+    ]
+
+    if importlib.util.find_spec("jsonschema") is not None:
+        from drf_spectacular.validation import validate_schema
+
+        validate_schema(schema)
