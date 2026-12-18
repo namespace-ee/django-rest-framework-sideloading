@@ -35,12 +35,11 @@ class SideloadField(serializers.Field):
     request: get_<field>_queryset(queryset), and get_<field>_<source key>_queryset(queryset) for one source of a
     multi-source sideload.
 
-    A sideload is one query, after the page of primary objects: the field's queryset, limited by the filter backends,
-    with each selected source as a condition and the conditions OR-ed. A foreign key's condition is its ids on the
-    page; any other lookup's is a subquery from the page, so the objects on the way to the end of a nested lookup
-    aren't loaded. The primary objects are left as they are. Each source is kept on its own, so a source object
-    declared once and given to several fields is loaded once per response. The queryset's prefetches run once, on the
-    objects of all sources.
+    A sideload is loaded after the page of primary objects, from the field's queryset limited by the filter backends:
+    its foreign key sources with one query, by their ids on the page, and each other source with a query of its own, a
+    subquery from the page, so the objects on the way to the end of a nested lookup aren't loaded. The primary objects
+    are left as they are. Each source is kept on its own, so a source object declared once and given to several fields
+    is loaded once per response. The queryset's prefetches run once, on the objects of all sources.
     """
 
     filter_backends = None
@@ -166,9 +165,10 @@ class SideloadField(serializers.Field):
 
     def load_sources(self, instances, queryset, pending):
         """
-        Loads the sources with one query: the field's queryset, limited by the filter backends, with each source as a
-        condition and the conditions OR-ed. With more than one source each object is tagged with the sources it belongs
-        to, so that each source is kept as if loaded on its own and another field given the same source reuses it.
+        Loads the sources the view hasn't loaded, from the field's queryset limited by the filter backends:
+        - the foreign keys together, with one query: their ids are on the page, so it can use the primary key's index;
+        - any other source with a query of its own: its condition is a subquery from the page, and the database can't
+          use an index for several such conditions OR-ed.
         """
         loaded = self.parent.loaded_sources
         queried = []
@@ -192,9 +192,19 @@ class SideloadField(serializers.Field):
             self.get_declared_queryset().prefetch_related(None),
             self.queryset_key,
         )
-        conditions = [
-            (cache_key, self.get_source_condition(instances, source, key)) for cache_key, source, key in pending
-        ]
+        by_ids, apart = [], []
+        for cache_key, source, key in pending:
+            condition, from_ids = self.get_source_condition(instances, source, key)
+            (by_ids if from_ids else apart).append((cache_key, condition))
+        for conditions in ([by_ids] if by_ids else []) + [[source] for source in apart]:
+            self.load_together(queryset, conditions)
+
+    def load_together(self, queryset, conditions):
+        """
+        Loads sources with one query, their conditions OR-ed. With more than one, each object is tagged with the sources
+        it belongs to, so that each source is kept as if loaded on its own and another field given it reuses it.
+        """
+        loaded = self.parent.loaded_sources
         if len(conditions) == 1:
             cache_key, condition = conditions[0]
             loaded[cache_key] = list(queryset.filter(condition))
@@ -247,12 +257,12 @@ class SideloadField(serializers.Field):
 
     def get_source_condition(self, instances, source, source_key):
         """
-        The condition for the objects of one source: what its lookup leads to from the page, narrowed by a Prefetch
-        source's queryset and by the serializer's get_sideload_source_queryset(), with its
-        get_<field>_<source key>_queryset().
+        The condition for the objects of one source, and whether it is made of ids on the page: what its lookup leads
+        to from the page, narrowed by a Prefetch source's queryset and by the serializer's
+        get_sideload_source_queryset(), with its get_<field>_<source key>_queryset().
         """
         model = self.get_primary_model(instances)
-        condition = page_condition(model, instances, query_lookup(model, source))
+        condition, from_ids = page_condition(model, instances, query_lookup(model, source))
         own_queryset = source.queryset if isinstance(source, Prefetch) else None
         if own_queryset is not None or self.get_source_methods(source_key) or overrides(self.parent, SOURCE_HOOK):
             # the source's Prefetch queryset, or the field's declared one with its manager and annotations
@@ -263,7 +273,7 @@ class SideloadField(serializers.Field):
             # within the page, so that the database needn't run the narrowing on all the objects; the condition stays
             # outside too, where it can use an index
             condition &= Q(pk__in=narrowed.filter(condition).values("pk"))
-        return condition
+        return condition, from_ids
 
     def get_source_cache_key(self, source, source_key):
         """What a source's objects depend on: fields with the same key share what it loaded, once per response."""
@@ -346,7 +356,8 @@ def overrides(serializer, name):
 
 def page_condition(model, instances, lookup):
     """
-    The condition for the objects lookup leads to from the instances, of the model. A foreign key's ids are on the
+    The condition for the objects lookup leads to from the instances, of the model, and whether it is made of ids on
+    the instances. A foreign key's ids are on the
     instances, so it needs no query; any other lookup (nested, reverse, many-to-many) is a subquery from the instances'
     primary keys, so the objects on the way to the end of the path are never loaded. So is a foreign key the instances
     were loaded without, only() or defer(): reading it would cost a query for each.
@@ -356,9 +367,10 @@ def page_condition(model, instances, lookup):
         ids = {getattr(instance, field.attname) for instance in instances} - {None}
         # a foreign key holds its target's primary key, or with to_field another field's value
         target = "pk" if field.target_field.primary_key else field.target_field.name
-        return Q(**{f"{target}__in": ids})
+        return Q(**{f"{target}__in": ids}), True
     # the primary keys at the end of the path: a foreign key at its end may hold another field's value (to_field)
-    return Q(pk__in=model._base_manager.filter(pk__in=[instance.pk for instance in instances]).values(f"{lookup}__pk"))
+    page = model._base_manager.filter(pk__in=[instance.pk for instance in instances])
+    return Q(pk__in=page.values(f"{lookup}__pk")), False
 
 
 ALL_FOREIGN_KEYS = object()

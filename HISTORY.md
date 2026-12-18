@@ -17,7 +17,7 @@ change. See [Upgrading from 2.x](README.md#upgrading-from-2x) in the README.
 - Narrowing per request: `get_<field>_queryset()` and `get_<field>_<source key>_queryset()` on the sideloading
   serializer, or `get_sideload_queryset()` and `get_sideload_source_queryset()` for many fields at once
 - Fewer queries
-  - one query per sideload, a multi-source sideload included
+  - one query per sideload; a multi-source sideload's foreign keys share one, its other sources have one each
   - reverse, many-to-many and nested lookups are subqueries from the page: the objects on the way aren't loaded
   - fields that load the same source share it, once per response
   - a sideload that doesn't narrow its objects takes them from what the view already loaded, without a query

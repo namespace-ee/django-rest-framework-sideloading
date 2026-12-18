@@ -127,19 +127,6 @@ def test_a_nested_lookup_loads_nothing_on_the_way(api, data):
     assert names(body["partners"]) == {"Partner1", "Partner2", "Partner3", "Partner4"}
 
 
-def test_nested_sources_of_one_sideload_are_one_query(api, data):
-    fields = {
-        "suppliers": SideloadField(
-            SupplierName, source={"main": "products__supplier", "backup": "products__backup_supplier"}
-        )
-    }
-    body, queried = get(api, "suppliers", fields, view=CategoryViewSet)
-    assert queried == ["tests_category", "tests_supplier"]
-    assert names(body["suppliers"]) == {"Supplier1", "Supplier2", "Supplier3", "Supplier4"}
-    body, _ = get(api, "suppliers[backup]", fields, view=CategoryViewSet)
-    assert names(body["suppliers"]) == {"Supplier2", "Supplier3", "Supplier4"}
-
-
 def test_the_field_queryset_prefetches_run_once_for_all_sources(api, data):
     with_products = name_serializer(Supplier, "products")
     queryset = Supplier.objects.prefetch_related("products")
@@ -420,7 +407,6 @@ def test_a_field_querysets_prefetch_to_an_attribute_applies_to_reused_objects(ap
     }
 
 
-@pytest.mark.xfail(strict=True, reason="round 2 P1")
 def test_reverse_many_to_many_and_nested_sources_are_a_query_each(api, data):
     # sources whose ids aren't on the page: a query each, so that each can use an index
     nested = {"main": "products__supplier", "backup": "products__backup_supplier"}

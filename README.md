@@ -227,9 +227,10 @@ is narrowed further by its `Prefetch` queryset and `get_<field>_<source key>_que
 
 Sideloads are loaded after the view has loaded its page of primary objects, which are left as they are:
 
-- **One query per sideload.** The query uses the field's queryset, limited by the filter backends, with one
-  condition per selected source. A multi-source sideload is one query, with each object tagged with the sources it
-  belongs to. The queryset's `prefetch_related()` lookups then run once, on the objects of all sources.
+- **A query per sideload.** The query uses the field's queryset, limited by the filter backends. The foreign key
+  sources of a multi-source sideload share one query, by their ids on the page; each other source (reverse,
+  many-to-many or nested) has a query of its own, so that the database can use an index for each. The queryset's
+  `prefetch_related()` lookups then run once, on the objects of all sources.
 - **No objects on the way.** A foreign key's condition uses the ids already on the page. Any other lookup, reverse,
   many-to-many or nested, is a subquery from the page. So `category__products` loads the products without loading
   the categories. The subquery joins through the models on the way without their default managers: objects reached
