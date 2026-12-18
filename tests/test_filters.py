@@ -303,7 +303,6 @@ def test_a_backend_must_implement_filter_sideload_queryset(api, data):
         get(api, "partners", fields)
 
 
-@pytest.mark.xfail(strict=True, reason="round 2 P2")
 def test_a_backends_distinct_is_left_out_of_its_subquery(api, data):
     class OnProducts(BaseSideloadFilter):
         def filter_sideload_queryset(self, request, queryset, view):

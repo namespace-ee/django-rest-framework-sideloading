@@ -36,5 +36,10 @@ def filter_queryset(request, view, queryset, filter_backends, declared, key):
         objects = declared
         for backend in filter_backends:
             objects = backend().filter_sideload_queryset(request, objects, view)
-        cache[key] = objects.values("pk")
+        result = objects.values("pk")
+        # pk IN (...) ignores duplicates, and a plain DISTINCT, as after a join, keeps the database from flattening the
+        # subquery into the query: it is left out; DISTINCT ON and a slice change which rows there are, so they stay
+        if result.query.distinct and not result.query.distinct_fields and not result.query.is_sliced:
+            result.query.distinct = False
+        cache[key] = result
     return queryset.filter(pk__in=cache[key])
