@@ -8,7 +8,9 @@ from drf_spectacular.utils import (
 )
 
 from drf_sideloading.mixins import SideloadableRelationsMixin
-from drf_sideloading.settings import get_setting
+from drf_sideloading.settings import _get_setting
+
+__all__ = ["SideloadingAutoSchema"]
 
 
 class SideloadingAutoSchema(AutoSchema):
@@ -18,23 +20,23 @@ class SideloadingAutoSchema(AutoSchema):
     the sideloaded one: a oneOf, which code generated from the schema has to tell apart.
     """
 
-    def sideloads(self):
+    def _is_sideloading_operation(self):
         # as the project's DEFAULT_SCHEMA_CLASS it documents views without sideloading too, as AutoSchema does
         if not isinstance(self.view, SideloadableRelationsMixin):
             return False
         action = getattr(self.view, "action", None)
         return self.method == "GET" and (action is None or action in self.view.sideloading_actions)
 
-    def get_sideloading_serializer_class(self):
+    def _get_sideloading_serializer_class(self):
         serializer_class = self.view.get_sideloading_serializer_class(request=getattr(self.view, "request", None))
-        self.view.check_sideloading_serializer_class(serializer_class)
+        self.view._check_sideloading_serializer_class(serializer_class)
         return serializer_class
 
     def get_override_parameters(self):
         parameters = super().get_override_parameters()
-        if not self.sideloads():
+        if not self._is_sideloading_operation():
             return parameters
-        serializer_class = self.get_sideloading_serializer_class()
+        serializer_class = self._get_sideloading_serializer_class()
         fields = {
             name: field
             for name, field in serializer_class._declared_fields.items()
@@ -79,23 +81,26 @@ class SideloadingAutoSchema(AutoSchema):
             ),
         ]
 
-    def _get_response_for_code(self, serializer, status_code, media_types=None, direction="response"):
-        response = super()._get_response_for_code(serializer, status_code, media_types, direction)
+    def _get_response_for_code(self, serializer, status_code, *args, **kwargs):
+        # not part of drf-spectacular's documented API: its other arguments are passed on as given
+        response = super()._get_response_for_code(serializer, status_code, *args, **kwargs)
         if not (
-            get_setting("SCHEMA_INCLUDE_SIDELOADED_RESPONSES") and self.sideloads() and "200" <= status_code < "300"
+            _get_setting("SCHEMA_INCLUDE_SIDELOADED_RESPONSES")
+            and self._is_sideloading_operation()
+            and str(status_code).startswith("2")
         ):
             return response
-        sideloaded = self.get_sideloaded_response_schema()
+        sideloaded = self._get_sideloaded_response_schema()
         for content in response.get("content", {}).values():
             content["schema"] = {"oneOf": [content["schema"], sideloaded]}
         return response
 
-    def get_sideloaded_response_schema(self):
+    def _get_sideloaded_response_schema(self):
         """
         The response to a sideloading request: an object with a list of the primary objects and a list for each
         sideload, a component named after the sideloading serializer; in a paginated list, the page's results.
         """
-        serializer_class = self.get_sideloading_serializer_class()
+        serializer_class = self._get_sideloading_serializer_class()
         primary = serializer_class.Meta.primary
         properties = {}
         for name, field in serializer_class._declared_fields.items():

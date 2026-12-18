@@ -1,3 +1,6 @@
+__all__ = ["BaseSideloadFilter"]
+
+
 class BaseSideloadFilter:
     """
     A filter backend for sideloads, like a view's filter backend: it limits which objects a sideload may return.
@@ -17,7 +20,7 @@ class BaseSideloadFilter:
         )
 
 
-def filter_queryset(request, view, queryset, filter_backends, declared, key):
+def _apply_filter_backends(request, view, queryset, filter_backends, declared, key):
     """
     The queryset limited by the filter backends: queryset.filter(pk__in=<the backends' result>).
 

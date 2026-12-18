@@ -226,7 +226,7 @@ def test_a_setup_is_checked_once(api, data):
     with (
         mock.patch.object(ProductViewSet, "sideloading_serializer_class", serializer_class),
         mock.patch.object(
-            SideloadField, "check_sources", autospec=True, side_effect=SideloadField.check_sources
+            SideloadField, "_check_sources", autospec=True, side_effect=SideloadField._check_sources
         ) as checks,
     ):
         for _ in range(3):

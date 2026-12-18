@@ -6,7 +6,9 @@ from rest_framework.fields import empty
 
 from drf_sideloading.fields import SideloadField
 
-UPGRADE = 'See "Upgrading from 2.x" in the README of drf-sideloading.'
+__all__ = ["SideloadableSerializer", "SideLoadableSerializer"]
+
+_UPGRADE = 'See "Upgrading from 2.x" in the README of drf-sideloading.'
 
 
 class SideloadableSerializer(serializers.Serializer):
@@ -28,6 +30,7 @@ class SideloadableSerializer(serializers.Serializer):
         self,
         instance=None,
         data=empty,
+        *,
         relations_to_sideload=None,
         loaded_lookups=None,
         many_objects=True,
@@ -39,13 +42,13 @@ class SideloadableSerializer(serializers.Serializer):
         # serializer with many=True; for one object it does, as for the view's own serializer.
         self.many = many_objects
         # the view's arguments for the primary serializer, from its get_serializer() call
-        self.primary_kwargs = primary_kwargs or {}
+        self._primary_kwargs = primary_kwargs or {}
         # {name of a requested sideload: its selected source keys, or None for all of them}
         self.relations_to_sideload = relations_to_sideload or {}
         # what the primary objects have loaded, (full, partial) lookups (see loaded_lookups()), None if unknown
-        self.loaded_lookups = loaded_lookups
+        self._loaded_lookups = loaded_lookups
         # the objects each source loaded for this response, shared by the fields given the same source
-        self.loaded_sources = {}
+        self._loaded_sources = {}
         super().__init__(instance=instance, data=data, **kwargs)
 
     @classmethod
@@ -65,7 +68,7 @@ class SideloadableSerializer(serializers.Serializer):
         if hasattr(meta, "prefetches"):
             raise ImproperlyConfigured(
                 f"{cls.__name__}.Meta.prefetches is not supported since drf-sideloading 3.0: declare each sideload "
-                f"as a SideloadField with its source and queryset. {UPGRADE}"
+                f"as a SideloadField with its source and queryset. {_UPGRADE}"
             )
         fields = cls._declared_fields
         primary = fields.get(meta.primary)
@@ -80,7 +83,7 @@ class SideloadableSerializer(serializers.Serializer):
                 serializer = type(field.child).__name__
                 raise ImproperlyConfigured(
                     f"{cls.__name__}.{name}: since drf-sideloading 3.0 a sideload is a SideloadField: "
-                    f"SideloadField({serializer}, source=...) in place of {serializer}(many=True). {UPGRADE}"
+                    f"SideloadField({serializer}, source=...) in place of {serializer}(many=True). {_UPGRADE}"
                 )
             if not isinstance(field, SideloadField):
                 raise ImproperlyConfigured(f"{cls.__name__}.{name} must be a SideloadField")
@@ -91,12 +94,12 @@ class SideloadableSerializer(serializers.Serializer):
                 )
             primary_model = getattr(getattr(primary.child, "Meta", None), "model", None)
             if primary_model is not None:
-                field.check_sources(primary_model, f"{cls.__name__}.{name}", name)
-        cls.check_queryset_method_names()
+                field._check_sources(primary_model, f"{cls.__name__}.{name}", name)
+        cls._check_queryset_method_names()
         cls._setup_checked = True
 
     @classmethod
-    def check_queryset_method_names(cls):
+    def _check_queryset_method_names(cls):
         """Refuses get_<field>_queryset() and get_<field>_<source key>_queryset() names that would mean two things."""
         sideloads = {name: field for name, field in cls._declared_fields.items() if name != cls.Meta.primary}
         owners = {}
@@ -137,7 +140,7 @@ class SideloadableSerializer(serializers.Serializer):
             def get_services_previous_queryset(self, queryset):
                 return queryset.filter(completed_at__gte=timezone.now() - timedelta(days=30))
         """
-        for method in self.get_sideload_queryset_methods(field):
+        for method in self._get_queryset_methods(field):
             queryset = method(queryset)
         return queryset
 
@@ -150,11 +153,11 @@ class SideloadableSerializer(serializers.Serializer):
         if source_key is None:
             # a single source has no method of its own: get_<field>_queryset() narrows the whole sideload
             return queryset
-        for method in self.get_sideload_queryset_methods(field, source_key):
+        for method in self._get_queryset_methods(field, source_key):
             queryset = method(queryset)
         return queryset
 
-    def get_sideload_queryset_methods(self, field, source_key=None):
+    def _get_queryset_methods(self, field, source_key=None):
         """The serializer's get_<field>_queryset(), or with a source key its get_<field>_<source key>_queryset()."""
         if source_key is None:
             name = f"get_{field.field_name}_queryset"
@@ -168,14 +171,14 @@ class SideloadableSerializer(serializers.Serializer):
         ret = {}
         for name, field in self.fields.items():
             if name == self.Meta.primary:
-                if self.primary_kwargs:
+                if self._primary_kwargs:
                     child = field.child
-                    kwargs = {**child._kwargs, **self.primary_kwargs}
+                    kwargs = {**child._kwargs, **self._primary_kwargs}
                     field = type(child)(*child._args, many=True, context=self.context, **kwargs)
                 ret[name] = field.to_representation(objects)
             elif name in self.relations_to_sideload:
                 ret[name] = field.to_representation(
-                    field.get_related_objects(objects, self.relations_to_sideload[name])
+                    field._get_related_objects(objects, self.relations_to_sideload[name])
                 )
         return ret
 

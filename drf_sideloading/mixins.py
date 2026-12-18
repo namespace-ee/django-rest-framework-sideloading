@@ -1,17 +1,18 @@
 import re
-from typing import Dict, Optional
 
 from django.core.exceptions import ImproperlyConfigured
 from django.db.models import QuerySet
 from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import ValidationError
 
-from drf_sideloading.fields import loaded_lookups
-from drf_sideloading.serializers import UPGRADE, SideloadableSerializer
+from drf_sideloading.fields import _loaded_lookups
+from drf_sideloading.serializers import _UPGRADE, SideloadableSerializer
+
+__all__ = ["SideloadableRelationsMixin"]
 
 # the view methods of drf-sideloading 2.x that a view may override, and what replaces them; only names no other mixin
 # would use, so that a view isn't refused for an unrelated method of the same name
-REMOVED_METHODS = {
+_REMOVED_METHODS = {
     "add_sideloading_prefetch_filter": "limit sideloads with filter backends on their SideloadFields",
     "get_sideloading_serializer_context": "the sideloading serializer gets the view's get_serializer_context()",
     **dict.fromkeys(
@@ -41,18 +42,21 @@ class SideloadableRelationsMixin:
     sideloading_query_param_name = "sideload"
     sideloading_serializer_class = None
     sideloading_actions = ("list", "retrieve")
+    # what the view's queryset loads, see _loaded_lookups(); set by filter_queryset()
+    _sideloading_loaded_lookups = None
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        for method, instead in REMOVED_METHODS.items():
+        for method, instead in _REMOVED_METHODS.items():
             if hasattr(type(self), method):
                 raise ImproperlyConfigured(
-                    f"{type(self).__name__}.{method}() is not supported since drf-sideloading 3.0: {instead}. {UPGRADE}"
+                    f"{type(self).__name__}.{method}() is not supported since drf-sideloading 3.0: {instead}. "
+                    f"{_UPGRADE}"
                 )
         if self.sideloading_serializer_class is not None:
-            self.check_sideloading_serializer_class(self.sideloading_serializer_class)
+            self._check_sideloading_serializer_class(self.sideloading_serializer_class)
 
-    def check_sideloading_serializer_class(self, sideloading_serializer_class):
+    def _check_sideloading_serializer_class(self, sideloading_serializer_class):
         if not sideloading_serializer_class:
             raise ImproperlyConfigured(f"{type(self).__name__}: sideloading_serializer_class not found")
         if not issubclass(sideloading_serializer_class, SideloadableSerializer):
@@ -75,7 +79,7 @@ class SideloadableRelationsMixin:
 
     def get_sideloading_serializer(self, *args, **kwargs):
         serializer_class = self.get_sideloading_serializer_class(request=self.request)
-        self.check_sideloading_serializer_class(serializer_class)
+        self._check_sideloading_serializer_class(serializer_class)
         kwargs.setdefault("context", self.get_serializer_context())
         return serializer_class(*args, **kwargs)
 
@@ -100,7 +104,7 @@ class SideloadableRelationsMixin:
             instance,
             many_objects=many,
             relations_to_sideload=relations_to_sideload,
-            loaded_lookups=getattr(self, "sideloading_loaded_lookups", None),
+            loaded_lookups=self._sideloading_loaded_lookups,
             primary_kwargs=kwargs,
             **context,
         )
@@ -112,10 +116,10 @@ class SideloadableRelationsMixin:
         """
         queryset = super().filter_queryset(queryset)
         # a filter backend may return a list: nothing is known about what it loaded
-        self.sideloading_loaded_lookups = loaded_lookups(queryset) if isinstance(queryset, QuerySet) else None
+        self._sideloading_loaded_lookups = _loaded_lookups(queryset) if isinstance(queryset, QuerySet) else None
         return queryset
 
-    def get_relations_to_sideload(self, request) -> Optional[Dict]:
+    def get_relations_to_sideload(self, request):
         """
         The requested sideloads, from the sideload query parameter of a GET or HEAD request, None if there are none:
         "categories,suppliers[main,backup]" becomes {"categories": None, "suppliers": ["main", "backup"]}. None selects
@@ -129,7 +133,7 @@ class SideloadableRelationsMixin:
 
         serializer_class = self.get_sideloading_serializer_class(request=request)
         # one chosen per request is checked here, before its fields are read
-        self.check_sideloading_serializer_class(serializer_class)
+        self._check_sideloading_serializer_class(serializer_class)
         fields = {name: field for name, field in serializer_class._declared_fields.items()}
         fields.pop(serializer_class.Meta.primary, None)
 
@@ -137,8 +141,8 @@ class SideloadableRelationsMixin:
         for param in re.split(r",\s*(?![^\[\]]*\])", sideload_parameter):
             name, bracket, keys = param.partition("[")
             if name not in fields:
-                self.fail_sideload(_("'%(name)s' is not one of the available choices.") % {"name": name})
-            selected = self.get_source_keys(name, fields[name], keys.rstrip("]")) if bracket else None
+                self._fail_sideload(_("'%(name)s' is not one of the available choices.") % {"name": name})
+            selected = self._get_source_keys(name, fields[name], keys.rstrip("]")) if bracket else None
             previous = relations_to_sideload.get(name, [])
             if selected is None or previous is None:
                 relations_to_sideload[name] = None
@@ -146,18 +150,18 @@ class SideloadableRelationsMixin:
                 relations_to_sideload[name] = previous + [key for key in selected if key not in previous]
         return relations_to_sideload
 
-    def get_source_keys(self, name, field, keys):
+    def _get_source_keys(self, name, field, keys):
         if not keys:
-            self.fail_sideload(_("'%(name)s' source can not be empty.") % {"name": name})
+            self._fail_sideload(_("'%(name)s' source can not be empty.") % {"name": name})
         if not field.is_multi_source:
-            self.fail_sideload(_("'%(name)s' is not a multi source field.") % {"name": name})
+            self._fail_sideload(_("'%(name)s' is not a multi source field.") % {"name": name})
         keys = re.split(r",\s*", keys)
         invalid = [key for key in keys if key not in field.sources]
         if invalid:
-            self.fail_sideload(
+            self._fail_sideload(
                 _("'%(name)s' sources %(keys)s are not defined.") % {"name": name, "keys": ", ".join(invalid)}
             )
         return keys
 
-    def fail_sideload(self, message):
+    def _fail_sideload(self, message):
         raise ValidationError({self.sideloading_query_param_name: [message]})
