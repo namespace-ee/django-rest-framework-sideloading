@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from drf_sideloading.fields import SideloadField
 from drf_sideloading.serializers import SideLoadableSerializer
 
 from .models import Category, Partner, Product, Supplier
@@ -31,29 +32,22 @@ class ProductSerializer(serializers.ModelSerializer):
 
 class CategorySideloadableSerializer(SideLoadableSerializer):
     categories = CategorySerializer(many=True)
-    products = ProductSerializer(many=True)
-    suppliers = SupplierSerializer(source="products__supplier", many=True)
-    partners = PartnerSerializer(source="products__partners", many=True)
+    # ProductSerializer renders the products' partners
+    products = SideloadField(ProductSerializer, queryset=Product.objects.prefetch_related("partners"))
+    # nested lookups: the suppliers and partners of the categories' products, without loading the products
+    suppliers = SideloadField(SupplierSerializer, source="products__supplier")
+    partners = SideloadField(PartnerSerializer, source="products__partners")
 
     class Meta:
         primary = "categories"
-        prefetches = {
-            "products": "products",
-            "suppliers": "products__supplier",
-            "partners": "products__partners",
-        }
 
 
 class ProductSideloadableSerializer(SideLoadableSerializer):
     products = ProductSerializer(many=True)
-    categories = CategorySerializer(source="category", many=True)
-    suppliers = SupplierSerializer(source="supplier", many=True)
-    partners = PartnerSerializer(many=True)
+    categories = SideloadField(CategorySerializer, source="category")
+    suppliers = SideloadField(SupplierSerializer, source="supplier")
+    # the view prefetches the partners, so this sideload takes them from the products without a query
+    partners = SideloadField(PartnerSerializer)
 
     class Meta:
         primary = "products"
-        prefetches = {
-            "categories": "category",
-            "suppliers": "supplier",
-            "partners": "partners",
-        }
