@@ -75,12 +75,13 @@ def test_the_sideloading_serializer_must_be_a_sideloadable_serializer():
     assert "must be a SideLoadableSerializer subclass" in refused(CategorySerializer)
 
 
-def test_add_sideloading_prefetch_filter_of_2x_is_refused():
-    message = refused(
-        sideloads(categories=SideloadField(CategorySerializer, source="category")),
-        add_sideloading_prefetch_filter=lambda self, *args: None,
-    )
-    assert "add_sideloading_prefetch_filter() is not supported since drf-sideloading 3.0" in message
+def test_view_methods_of_2x_are_refused():
+    for method in ("add_sideloading_prefetch_filter", "get_sideloading_serializer_context"):
+        message = refused(
+            sideloads(categories=SideloadField(CategorySerializer, source="category")),
+            **{method: lambda self, *args: None},
+        )
+        assert f"{method}() is not supported since drf-sideloading 3.0" in message
 
 
 def test_a_sideloadable_serializer_with_many_is_refused():

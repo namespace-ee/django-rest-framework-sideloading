@@ -9,6 +9,12 @@ from rest_framework.exceptions import ValidationError
 from drf_sideloading.fields import loaded_lookups
 from drf_sideloading.serializers import UPGRADE, SideLoadableSerializer
 
+# the view methods of drf-sideloading 2.x that a view may override, and what replaces them
+REMOVED_METHODS = {
+    "add_sideloading_prefetch_filter": "limit sideloads with filter backends on their SideloadFields",
+    "get_sideloading_serializer_context": "the sideloading serializer gets the view's get_serializer_context()",
+}
+
 
 class SideloadableRelationsMixin:
     """
@@ -32,11 +38,11 @@ class SideloadableRelationsMixin:
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        if hasattr(type(self), "add_sideloading_prefetch_filter"):
-            raise ImproperlyConfigured(
-                f"{type(self).__name__}.add_sideloading_prefetch_filter() is not supported since drf-sideloading 3.0: "
-                f"limit sideloads with filter backends on their SideloadFields. {UPGRADE}"
-            )
+        for method, instead in REMOVED_METHODS.items():
+            if hasattr(type(self), method):
+                raise ImproperlyConfigured(
+                    f"{type(self).__name__}.{method}() is not supported since drf-sideloading 3.0: {instead}. {UPGRADE}"
+                )
         if self.sideloading_serializer_class is not None:
             self.check_sideloading_serializer_class(self.sideloading_serializer_class)
 
