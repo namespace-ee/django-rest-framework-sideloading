@@ -5,13 +5,13 @@
 
 ## Supported versions
 
-Only Django and Python versions that upstream still supports are tested and supported:
+Tested and supported:
 
 | Django       | Python           | Django REST framework |
 | ------------ | ---------------- | --------------------- |
 | 5.2 LTS      | 3.10 – 3.14      | 3.16+                 |
 | 6.0          | 3.12 – 3.14      | 3.16+                 |
-| 6.1          | 3.12 – 3.15      | 3.16+                 |
+| 6.1          | 3.12 – 3.15      | 3.18+                 |
 
 # Django rest framework sideloading
 
@@ -97,7 +97,7 @@ Upgrading from 2.x? Sideloads are now declared as `SideloadField`s, and `Meta.pr
 
 ## Requests and responses
 
-- The response has the primary objects first, then each requested sideload, in the order the fields are declared.
+- The response has the primary objects and each requested sideload, in the order the fields are declared.
   Each sideload lists distinct objects; their order is not guaranteed.
 - A paginated list sideloads the relations of its page. The pagination wraps the sideloading response:
   `{"count": 12, "next": "...", "previous": null, "results": {"products": [...], "categories": [...]}}`.
@@ -165,7 +165,7 @@ class ProductSideloadableSerializer(SideLoadableSerializer):
     partners = SideloadField(PartnerSerializer, filter_backends=[ReadableFilter])
 ```
 
-`filter_sideload_queryset()` gets the request and a queryset of all objects of the sideloaded model. Its result
+`filter_sideload_queryset()` gets the request and a queryset of the sideloaded model's default manager. Its result
 doesn't depend on the field, so it runs once per request for each model and list of backends. Every sideload of that
 model shares it, as a subquery: what the backends cost, permission checks for example, is paid once per request,
 without extra queries.
@@ -214,7 +214,11 @@ class ProductSideloadableSerializer(SideLoadableSerializer):
 ```
 
 To narrow many fields in one place, override `get_sideload_queryset(field, queryset)` or
-`get_sideload_source_queryset(field, queryset, source_key)`.
+`get_sideload_source_queryset(field, queryset, source_key)`, which is called for every source; `source_key` is `None`
+for a single-source sideload.
+
+A method's name can't mean two things: the view refuses a `get_<field>_<source key>_queryset()` that is also another
+field's `get_<field>_queryset()`.
 
 The narrowing adds up: the field's `queryset`, then `get_<field>_queryset()`, then the filter backends. Each source
 is narrowed further by its `Prefetch` queryset and `get_<field>_<source key>_queryset()`.
@@ -228,14 +232,18 @@ Sideloads are loaded after the view has loaded its page of primary objects, whic
   belongs to. The queryset's `prefetch_related()` lookups then run once, on the objects of all sources.
 - **No objects on the way.** A foreign key's condition uses the ids already on the page. Any other lookup, reverse,
   many-to-many or nested, is a subquery from the page. So `category__products` loads the products without loading
-  the categories.
+  the categories. The subquery joins through the models on the way without their default managers: objects reached
+  through rows that a default manager hides, soft-deleted ones for example, are sideloaded too. Narrow the
+  sideload's queryset to leave them out.
 - **Shared sources.** Fields that load the same source share what it loaded, once per response. A source is the same
   when it has the same lookup, the same queryset object (or none), and the same filter backends and methods. Declare a queryset
   once and give it to every field that loads that model, as `suppliers` in the example above.
-- **What the view already loaded.** A sideload that doesn't narrow its objects (no filter backends, `Prefetch`
-  queryset or methods, and a queryset with nothing added to the objects) takes them from the primary objects, with
-  no query, when the view has loaded them in full: a plain `prefetch_related()` lookup, a step on its way, or a
-  `select_related()` relation.
+- **What the view already loaded.** A sideload that doesn't narrow its objects takes them from the primary
+  objects, with no query, when the view has loaded them in full: a plain `prefetch_related()` lookup, a step on its
+  way, or a `select_related()` relation. Not narrowing means no filter backends, `Prefetch` queryset or methods, and
+  a queryset and managers that add nothing to the objects: no filters, `select_related()`, annotations, deferred
+  fields or ordering, and no `Prefetch` with a queryset among its prefetches. A relation the view loaded through a
+  `Prefetch` with a queryset isn't loaded in full, and neither is anything below it.
 
 If the primary serializer needs related objects, prefetch them in the view's `get_queryset()`, as for any view.
 
@@ -251,7 +259,8 @@ included, work unchanged. Put it before the view's DRF classes, so that its `get
   renders with `get_serializer()` to have it sideload too. A view without actions, a generic `APIView`, sideloads on
   every GET.
 
-The sideloading serializer gets the view's `get_serializer_context()`.
+The sideloading serializer gets the view's `get_serializer_context()`, and the primary serializer gets the view's
+other `get_serializer()` arguments.
 
 ```python
 class ProductViewSet(SideloadableRelationsMixin, viewsets.ModelViewSet):
@@ -265,12 +274,15 @@ class ProductViewSet(SideloadableRelationsMixin, viewsets.ModelViewSet):
         return super().get_sideloading_serializer_class(request=request)
 ```
 
-A setup that can't work, including a 2.x one, stops the view when it is created, with what to change.
+A setup that can't work stops the view when it is created, with what to change: a source that isn't a path of
+relations to its serializer's model, a queryset of another model or a sliced `Prefetch` queryset, method names that
+mean two things, or a 2.x setup. A sideloading serializer chosen per request is checked when it is used.
 
 ## API schema
 
 With [drf-spectacular](https://github.com/tfranzel/drf-spectacular) installed, the `sideload` parameter is documented on
-the actions that sideload, with its choices and an example for each multi-source sideload.
+the actions that sideload, as one comma-separated value, with its choices and an example for each multi-source
+sideload.
 
 Their responses stay documented as the plain ones: OpenAPI describes one response per status code, not one per query
 parameter. To document them as the plain response or the sideloaded one, turn it on:

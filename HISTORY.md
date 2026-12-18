@@ -4,7 +4,8 @@
 
 Sideloads are declared as fields of the sideloading serializer. Each one loads with a single query after the page of
 primary objects, limited by filter backends. 3.0 breaks 2.x setups on purpose: rather than behave differently, a 2.x
-setup stops the view when it is created, with what to change. See [Upgrading from 2.x](#upgrading-from-2x).
+setup stops the view when it is created, or when a sideloading serializer chosen per request is used, with what to
+change. See [Upgrading from 2.x](#upgrading-from-2x).
 
 - `SideloadField(serializer_class, source=..., queryset=..., filter_backends=...)` declares a sideload: its
   serializer, where its objects are (a lookup, a `Prefetch`, or a dict of those for a multi-source sideload), and the
@@ -22,6 +23,8 @@ setup stops the view when it is created, with what to change. See [Upgrading fro
   - a sideload that doesn't narrow its objects takes them from what the view already loaded, without a query
 - The mixin sideloads through `get_serializer()`, so DRF's own `list()` and `retrieve()`, pagination included, work
   unchanged. `sideloading_actions` sets which actions sideload: `list` and `retrieve` by default
+- Setups that can't work stop the view when it is created: sources that aren't a path of relations to their
+  serializer's model, querysets of another model, sliced `Prefetch` querysets and method names that mean two things
 - The browsable API no longer checks object permissions on all the primary objects of a sideloaded response
 - With drf-spectacular, the `sideload` parameter is documented only on the actions that sideload, next to the view's
   own parameters. `DRF_SIDELOADING["SCHEMA_INCLUDE_SIDELOADED_RESPONSES"]` documents their responses as the plain
@@ -80,9 +83,13 @@ What else changes:
 - Sideloaded objects come from the field's queryset: the model's default manager unless set. In 2.x a foreign key
   went through the relation, which uses the base manager. With a default manager that filters, soft-deleted rows for
   example, those objects are no longer sideloaded.
+- A nested lookup is a subquery that joins through the models on the way without their default managers. 2.x
+  prefetched through them, so objects reached only through rows a default manager hides, soft-deleted ones for
+  example, are now sideloaded too.
 - A setup that can't work raises `ImproperlyConfigured`. Some of these raised `ValueError` in 2.x.
-- Requests, responses and errors stay as they were. That includes detail responses, whose primary objects are still
-  a list of one.
+- Requests and responses stay as they were. That includes detail responses, whose primary objects are still a list
+  of one. Two details change: selections of the same sideload add up, `suppliers[main],suppliers[backup]` gives both,
+  where in 2.x the last one won; and an unknown name with empty brackets, `nope[]`, is reported as an unknown name.
 
 ## 2.3.1 (2026-12-15)
 
