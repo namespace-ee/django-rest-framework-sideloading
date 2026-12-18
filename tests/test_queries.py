@@ -356,7 +356,6 @@ def test_objects_with_deferred_fields_arent_reused(api, data):
     assert queried.count("tests_supplier") == 1
 
 
-@pytest.mark.xfail(strict=True, reason="round 2 B7")
 def test_a_reverse_relation_by_its_accessor_name(api, data):
     Note.objects.create(name="Note1", product=data.products[0])
     Note.objects.create(name="Note2", product=data.products[1])

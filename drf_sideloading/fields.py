@@ -102,7 +102,8 @@ class SideloadField(serializers.Field):
             raise ImproperlyConfigured(f"{where}: its queryset can't be sliced: it is filtered by the page's relations")
         for source in (self.lookups if self.is_multi_source else {None: self.lookups or name}).values():
             lookup = lookup_of(source)
-            related = model_at(primary_model, lookup)
+            resolved = resolve_lookup(primary_model, lookup)
+            related = resolved and resolved[1]
             if related is None:
                 raise ImproperlyConfigured(
                     f"{where}: its source '{lookup}' is not a relation of {primary_model.__name__}"
@@ -221,7 +222,7 @@ class SideloadField(serializers.Field):
                 return None
         if not all(loads_as_is(queryset) for queryset in querysets) or self.get_queryset_methods_key(source_key):
             return None
-        lookup = lookup_of(source)
+        lookup = query_lookup(type(instances[0]), source)
         if lookup not in full and not (ALL_FOREIGN_KEYS in full and foreign_key(type(instances[0]), lookup)):
             return None
         if any(path.startswith(lookup + "__") for path in partial):
@@ -237,7 +238,7 @@ class SideloadField(serializers.Field):
         source's queryset and by the serializer's get_sideload_source_queryset(), with its
         get_<field>_<source key>_queryset().
         """
-        condition = page_condition(instances, lookup_of(source))
+        condition = page_condition(instances, query_lookup(type(instances[0]), source))
         own_queryset = source.queryset if isinstance(source, Prefetch) else None
         if own_queryset is not None or self.get_source_methods(source_key) or overrides(self.parent, SOURCE_HOOK):
             # the source's Prefetch queryset, or the field's declared one with its manager and annotations
@@ -275,17 +276,41 @@ class SideloadField(serializers.Field):
         return self.serializer_class(value, many=True, context=self.context).data
 
 
-def model_at(model, lookup):
-    """The model that lookup leads to from model, None if it isn't a path of relations."""
+def relation(model, name):
+    """
+    The relation of the model that name is, by its name or, for a reverse relation, by its accessor too: the reverse
+    relation of a foreign key without related_name is note in a lookup, and note_set on the objects. None if it isn't a
+    relation.
+    """
+    try:
+        field = model._meta.get_field(name)
+    except FieldDoesNotExist:
+        field = next((rel for rel in model._meta.related_objects if rel.get_accessor_name() == name), None)
+    if field is None or not field.is_relation or field.related_model is None:
+        return None
+    return field
+
+
+def resolve_lookup(model, lookup):
+    """
+    The lookup with each relation by its name in a query (note, not note_set), and the model it leads to from model.
+    None if it isn't a path of relations.
+    """
+    names = []
     for name in lookup.split("__"):
-        try:
-            field = model._meta.get_field(name)
-        except FieldDoesNotExist:
+        field = relation(model, name)
+        if field is None:
             return None
-        if not field.is_relation or field.related_model is None:
-            return None
+        names.append(field.name)
         model = field.related_model
-    return model
+    return "__".join(names), model
+
+
+def query_lookup(model, source):
+    """A source's lookup from model, with each relation by its name in a query."""
+    lookup = lookup_of(source)
+    resolved = resolve_lookup(model, lookup)
+    return resolved[0] if resolved else lookup
 
 
 def same_objects(model, other):
@@ -332,10 +357,11 @@ def loaded_lookups(queryset):
     """
     lookups, partial = set(), set()
     for lookup in queryset._prefetch_related_lookups:
-        parts = lookup_of(lookup).split("__")
+        # by the names in a query, as the sources are: a prefetch by accessor, note_set, is note
+        parts = query_lookup(queryset.model, lookup).split("__")
         if isinstance(lookup, Prefetch) and (lookup.queryset is not None or lookup.to_attr):
             if filtered_prefetch(lookup):
-                partial.add(lookup.prefetch_through)
+                partial.add("__".join(parts))
             parts = parts[:-1]
         lookups.update("__".join(parts[: number + 1]) for number in range(len(parts)))
     select_related = queryset.query.select_related
@@ -393,9 +419,13 @@ def cached_objects(instances, lookup):
             except FieldDoesNotExist:
                 return None
             if field.many_to_many or field.one_to_many:
-                if name not in getattr(instance, "_prefetched_objects_cache", {}):
+                # Django keeps a reverse foreign key's objects under its accessor, note_set, and a many-to-many's
+                # under its name; they are read from there, without a related manager for each instance
+                cache = getattr(instance, "_prefetched_objects_cache", {})
+                key = field.cache_name if field.one_to_many else field.name
+                if key not in cache:
                     return None
-                found.extend(getattr(instance, name).all())
+                found.extend(cache[key])
             elif getattr(field, "attname", None) and getattr(instance, field.attname) is None:
                 continue
             elif field.is_cached(instance):
