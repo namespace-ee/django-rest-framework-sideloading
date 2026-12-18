@@ -130,6 +130,9 @@ class SideLoadableSerializer(serializers.Serializer):
         serializer has it. Called for every source; source_key is None for a single-source sideload. queryset is the
         source's Prefetch queryset, or the model's default manager.
         """
+        if source_key is None:
+            # a single source has no method of its own: get_<field>_queryset() narrows the whole sideload
+            return queryset
         for method in self.get_sideload_queryset_methods(field, source_key):
             queryset = method(queryset)
         return queryset

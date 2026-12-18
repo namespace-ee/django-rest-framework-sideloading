@@ -216,7 +216,6 @@ def test_a_static_method_can_narrow_a_sideload(api, data):
     assert names(get_with(api, Sideloads, "partners")["partners"]) == {"Partner1"}
 
 
-@pytest.mark.xfail(strict=True, reason="round 2 B1")
 def test_a_field_method_runs_once_with_a_prefetch_source_or_a_source_hook(api, data):
     calls = []
     annotated = Partner.objects.annotate(product_count=Count("products"))
