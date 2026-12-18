@@ -1,7 +1,7 @@
 """
-The library's settings, in a DRF_SIDELOADING dict of the project's settings:
+The library's settings, in a REST_FRAMEWORK_SIDELOADING dict of the project's settings:
 
-    DRF_SIDELOADING = {
+    REST_FRAMEWORK_SIDELOADING = {
         "DEFAULT_FILTER_BACKENDS": ["myproject.sideloading.ReadableFilter"],
     }
 
@@ -20,7 +20,7 @@ DEFAULTS = {
 
 
 def get_setting(name):
-    return getattr(settings, "DRF_SIDELOADING", {}).get(name, DEFAULTS[name])
+    return getattr(settings, "REST_FRAMEWORK_SIDELOADING", {}).get(name, DEFAULTS[name])
 
 
 def get_default_filter_backends():

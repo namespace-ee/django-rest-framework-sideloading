@@ -118,7 +118,7 @@ def test_responses_are_the_plain_ones_by_default():
 @pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
 @override_settings(
     REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema"},
-    DRF_SIDELOADING={"SCHEMA_INCLUDE_SIDELOADED_RESPONSES": True},
+    REST_FRAMEWORK_SIDELOADING={"SCHEMA_INCLUDE_SIDELOADED_RESPONSES": True},
 )
 def test_sideloaded_responses_can_be_described():
     from drf_spectacular.generators import SchemaGenerator
@@ -184,7 +184,7 @@ def test_the_sideloads_are_one_comma_separated_value():
 @pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
 @override_settings(
     REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema"},
-    DRF_SIDELOADING={"SCHEMA_INCLUDE_SIDELOADED_RESPONSES": True},
+    REST_FRAMEWORK_SIDELOADING={"SCHEMA_INCLUDE_SIDELOADED_RESPONSES": True},
 )
 def test_the_sideloaded_response_component_is_named_as_drf_spectacular_names_serializers():
     from drf_spectacular.utils import extend_schema_serializer

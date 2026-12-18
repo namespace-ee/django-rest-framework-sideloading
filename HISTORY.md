@@ -12,7 +12,7 @@ change. See [Upgrading from 2.x](README.md#upgrading-from-2x) in the README.
   queryset they come from
 - Filter backends limit what a sideload may return
   - `BaseSideloadFilter.filter_sideload_queryset(request, queryset)`, set per field, on a `SideloadField` subclass,
-    or as the project default in `DRF_SIDELOADING["DEFAULT_FILTER_BACKENDS"]`
+    or as the project default in `REST_FRAMEWORK_SIDELOADING["DEFAULT_FILTER_BACKENDS"]`
   - they run once per request for each model and list of backends, and apply as a subquery, without extra queries
 - Narrowing per request: `get_<field>_queryset()` and `get_<field>_<source key>_queryset()` on the sideloading
   serializer, or `get_sideload_queryset()` and `get_sideload_source_queryset()` for many fields at once
@@ -27,8 +27,8 @@ change. See [Upgrading from 2.x](README.md#upgrading-from-2x) in the README.
   serializer's model, querysets of another model, sliced `Prefetch` querysets and method names that mean two things
 - With drf-spectacular, the `sideload` parameter is documented only on the actions that sideload, next to the view's
   own parameters, and as one comma-separated value, as it is read.
-  `DRF_SIDELOADING["SCHEMA_INCLUDE_SIDELOADED_RESPONSES"]` documents their responses as the plain response or the
-  sideloaded one
+  `REST_FRAMEWORK_SIDELOADING["SCHEMA_INCLUDE_SIDELOADED_RESPONSES"]` documents their responses as the plain
+  response or the sideloaded one
 - Python 3.11 to 3.15: 3.15 is supported, with Django 6.1, and 3.10 is no longer tested
 
 ## 2.3.1 (2026-12-15)

@@ -13,8 +13,8 @@ from drf_sideloading.settings import get_setting
 class SideloadingAutoSchema(AutoSchema):
     """
     Documents the sideload query parameter of the actions that sideload, next to the view's own parameters. With
-    DRF_SIDELOADING["SCHEMA_INCLUDE_SIDELOADED_RESPONSES"], their responses are documented as the plain response or
-    the sideloaded one: a oneOf, which code generated from the schema has to tell apart.
+    REST_FRAMEWORK_SIDELOADING["SCHEMA_INCLUDE_SIDELOADED_RESPONSES"], their responses are documented as the plain
+    response or the sideloaded one: a oneOf, which code generated from the schema has to tell apart.
     """
 
     def sideloads(self):

@@ -21,7 +21,7 @@ class SideloadField(serializers.Field):
     queryset - the queryset the objects come from, with the prefetch_related() their serializer needs; the model's
         default manager by default. A Prefetch source's queryset narrows it for that source.
     filter_backends - the filter backends that every query loading the objects passes through. None: the project's
-        DRF_SIDELOADING["DEFAULT_FILTER_BACKENDS"]. []: none. A subclass can set it as a class attribute.
+        REST_FRAMEWORK_SIDELOADING["DEFAULT_FILTER_BACKENDS"]. []: none. A subclass can set it as a class attribute.
 
     Narrowing that depends on the request or the time goes in methods of the sideloading serializer, called for each
     request: get_<field>_queryset(queryset), and get_<field>_<source key>_queryset(queryset) for one source of a

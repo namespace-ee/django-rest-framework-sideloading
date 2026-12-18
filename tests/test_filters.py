@@ -64,7 +64,7 @@ def test_a_subclass_can_set_the_filter_backends(api, data):
     assert names(body["suppliers"]) == {"Supplier2", "Supplier3", "Supplier4"}
 
 
-@override_settings(DRF_SIDELOADING={"DEFAULT_FILTER_BACKENDS": ["tests.test_filters.HideSuppliers"]})
+@override_settings(REST_FRAMEWORK_SIDELOADING={"DEFAULT_FILTER_BACKENDS": ["tests.test_filters.HideSuppliers"]})
 def test_the_project_default_filter_backends(api, data):
     fields = {
         "suppliers": SideloadField(SupplierSerializer, source="supplier"),

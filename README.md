@@ -180,7 +180,7 @@ class ReadableSideloadField(SideloadField):
 Or make them the project's default, for every `SideloadField` that doesn't set its own:
 
 ```python
-DRF_SIDELOADING = {
+REST_FRAMEWORK_SIDELOADING = {
     "DEFAULT_FILTER_BACKENDS": ["myproject.sideloading.ReadableFilter"],
 }
 ```
@@ -288,7 +288,7 @@ Their responses stay documented as the plain ones: OpenAPI describes one respons
 parameter. To document them as the plain response or the sideloaded one, turn it on:
 
 ```python
-DRF_SIDELOADING = {
+REST_FRAMEWORK_SIDELOADING = {
     "SCHEMA_INCLUDE_SIDELOADED_RESPONSES": True,
 }
 ```
