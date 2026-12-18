@@ -50,3 +50,50 @@ def test_sideload_parameter_is_documented():
     assert examples["Multi source sideloading for combined_suppliers"] == (
         "combined_suppliers[suppliers,backup_supplier]"
     )
+
+
+def schema_of(view, prefix="product"):
+    from drf_spectacular.generators import SchemaGenerator
+    from rest_framework.routers import SimpleRouter
+
+    router = SimpleRouter()
+    router.register(prefix, view, basename=prefix)
+    return SchemaGenerator(patterns=router.urls).get_schema(request=None, public=True)["paths"]
+
+
+def parameter_names(paths, path, method="get"):
+    return [parameter["name"] for parameter in paths[path][method].get("parameters", [])]
+
+
+@pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
+@override_settings(REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema"})
+def test_only_the_actions_that_sideload_document_it():
+    from tests.viewsets import ProductViewSet
+
+    # without its versioning: an unversioned schema leaves out views with accept header versioning
+    unversioned = {
+        "versioning_class": None,
+        "get_sideloading_serializer_class": SideloadableRelationsMixin.get_sideloading_serializer_class,
+    }
+    paths = schema_of(type("View", (ProductViewSet,), unversioned))
+    assert "sideload" in parameter_names(paths, "/product/")
+    assert "sideload" in parameter_names(paths, "/product/{id}/")
+    assert "sideload" not in parameter_names(paths, "/product/names/")
+    assert "sideload" not in parameter_names(paths, "/product/", "post")
+
+
+@pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
+@override_settings(REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema"})
+def test_the_views_own_parameters_and_query_parameter_name_are_kept():
+    from drf_spectacular.utils import OpenApiParameter, extend_schema
+
+    from tests.viewsets import ListOnlyProductViewSet
+
+    class View(ListOnlyProductViewSet):
+        sideloading_query_param_name = "include"
+
+        @extend_schema(parameters=[OpenApiParameter("color", str)])
+        def list(self, request, *args, **kwargs):
+            return super().list(request, *args, **kwargs)
+
+    assert parameter_names(schema_of(View), "/product/") == ["color", "include"]
