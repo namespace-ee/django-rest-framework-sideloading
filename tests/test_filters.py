@@ -261,7 +261,6 @@ class AllObjects(BaseSideloadFilter):
         return queryset
 
 
-@pytest.mark.xfail(strict=True, reason="round 2 B2")
 def test_backends_and_source_narrowing_start_from_the_field_queryset(api, data):
     Tag.objects.create(name="Active")
     Tag.all_objects.create(name="Inactive", active=False)

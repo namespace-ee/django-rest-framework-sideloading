@@ -66,8 +66,16 @@ class SideloadField(serializers.Field):
 
     def get_queryset(self):
         """The field's queryset for this request, narrowed by the serializer's get_<field>_queryset()."""
-        queryset = self.model._default_manager.all() if self.queryset is None else self.queryset.all()
-        return self.parent.get_sideload_queryset(self, queryset)
+        return self.parent.get_sideload_queryset(self, self.get_declared_queryset())
+
+    def get_declared_queryset(self):
+        """The field's queryset as declared: the model's default manager if it has none."""
+        return self.model._default_manager.all() if self.queryset is None else self.queryset.all()
+
+    @property
+    def queryset_key(self):
+        """What tells the field's declared queryset apart: fields declared with the same one share what it loads."""
+        return self.model if self.queryset is None else id(self.queryset)
 
     def check_sources(self, primary_model, where, name):
         """
@@ -154,7 +162,14 @@ class SideloadField(serializers.Field):
             return
         # the queryset's prefetches run later, once on the objects of all sources
         queryset = queryset.prefetch_related(None)
-        queryset = filter_queryset(self.context.get("request"), queryset, self.get_filter_backends())
+        queryset = filter_queryset(
+            self.context.get("request"),
+            queryset,
+            self.get_filter_backends(),
+            # the backends filter the declared queryset, with its manager and annotations, without its prefetches
+            self.get_declared_queryset().prefetch_related(None),
+            self.queryset_key,
+        )
         conditions = [
             (cache_key, self.get_source_condition(instances, source, key)) for cache_key, source, key in pending
         ]
@@ -212,7 +227,10 @@ class SideloadField(serializers.Field):
         condition = page_condition(instances, lookup_of(source))
         own_queryset = source.queryset if isinstance(source, Prefetch) else None
         if own_queryset is not None or self.get_source_methods(source_key) or overrides(self.parent, SOURCE_HOOK):
-            narrowed = self.model._default_manager.all() if own_queryset is None else own_queryset.all()
+            # the source's Prefetch queryset, or the field's declared one with its manager and annotations
+            narrowed = (self.get_declared_queryset() if own_queryset is None else own_queryset.all()).prefetch_related(
+                None
+            )
             narrowed = self.parent.get_sideload_source_queryset(self, narrowed, source_key)
             condition &= Q(pk__in=narrowed.values("pk"))
         return condition
@@ -221,7 +239,7 @@ class SideloadField(serializers.Field):
         """What a source's objects depend on: fields with the same key share what it loaded, once per response."""
         return (
             lookup_of(source),
-            self.model if self.queryset is None else id(self.queryset),
+            self.queryset_key,
             id(source.queryset) if isinstance(source, Prefetch) and source.queryset is not None else None,
             tuple(self.get_filter_backends()),
             self.get_queryset_methods_key(source_key),
