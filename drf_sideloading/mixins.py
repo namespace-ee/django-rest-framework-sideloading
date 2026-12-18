@@ -77,21 +77,27 @@ class SideloadableRelationsMixin:
     def get_serializer(self, *args, **kwargs):
         """
         The sideloading serializer when the request asks for sideloads, else the view's own serializer. The primary
-        objects are the instance the view passes: a page or queryset with many=True, a single object otherwise.
+        objects are the instance the view passes: a page or queryset with many=True, a single object otherwise. The
+        other arguments are for the primary serializer.
         """
         action = getattr(self, "action", None)
-        if "data" in kwargs or (action is not None and action not in self.sideloading_actions):
+        if "data" in kwargs or len(args) > 1 or (action is not None and action not in self.sideloading_actions):
             return super().get_serializer(*args, **kwargs)
         relations_to_sideload = self.get_relations_to_sideload(self.request)
-        if not relations_to_sideload:
+        instance = args[0] if args else kwargs.get("instance")
+        # without an object to render there is nothing to sideload for
+        if not relations_to_sideload or (instance is None and not kwargs.get("many")):
             return super().get_serializer(*args, **kwargs)
-        instance = args[0] if args else kwargs.pop("instance", None)
-        objects = instance if kwargs.pop("many", False) else [instance]
+        kwargs.pop("instance", None)
+        many = kwargs.pop("many", False)
+        context = {"context": kwargs.pop("context")} if "context" in kwargs else {}
         return self.get_sideloading_serializer(
-            objects,
+            instance,
+            many_objects=many,
             relations_to_sideload=relations_to_sideload,
             loaded_lookups=getattr(self, "sideloading_loaded_lookups", None),
-            **kwargs,
+            primary_kwargs=kwargs,
+            **context,
         )
 
     def filter_queryset(self, queryset):

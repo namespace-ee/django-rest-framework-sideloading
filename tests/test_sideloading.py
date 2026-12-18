@@ -2,7 +2,6 @@
 
 from unittest import mock
 
-import pytest
 from django.urls import reverse
 from rest_framework import serializers, status
 from rest_framework.filters import BaseFilterBackend
@@ -234,8 +233,8 @@ def test_the_browsable_api_checks_object_permissions_on_single_objects_only(api,
             response = api.get(path, {"sideload": "categories"}, HTTP_ACCEPT="text/html")
             assert response.status_code == status.HTTP_200_OK
             assert b"&quot;categories&quot;" in response.content
-    # only get_object() of the detail view
-    assert checked == [data.products[0]]
+    # never the list's objects: only the detail page's product, by get_object() and for its edit forms
+    assert checked and all(obj == data.products[0] for obj in checked)
 
 
 def test_a_view_with_only_one_of_list_and_retrieve(api, data):
@@ -267,7 +266,6 @@ def test_a_view_whose_filtering_returns_a_list(api, data):
     assert names(response.json()["partners"]) == {"Partner1", "Partner2", "Partner3", "Partner4"}
 
 
-@pytest.mark.xfail(strict=True, reason="review F7")
 def test_the_views_get_serializer_arguments_reach_the_primary_serializer(data):
     class NamesOnly(ProductSerializer):
         """DRF's dynamic fields pattern: the fields to render are an argument."""
@@ -299,7 +297,6 @@ def test_the_views_get_serializer_arguments_reach_the_primary_serializer(data):
         assert [list(product) for product in products] == [["name"]] * 4
 
 
-@pytest.mark.xfail(strict=True, reason="review S5")
 def test_the_browsable_api_shows_a_sideloaded_detail_page_the_forms_a_plain_one_shows(api, data):
     class ReadOnlyObjects(BasePermission):
         def has_object_permission(self, request, view, obj):
@@ -316,7 +313,6 @@ def test_the_browsable_api_shows_a_sideloaded_detail_page_the_forms_a_plain_one_
     assert b"deleteModal" not in sideloaded.content
 
 
-@pytest.mark.xfail(strict=True, reason="review S8")
 def test_a_get_object_returning_none(api, data):
     path = reverse("product-detail", args=[data.products[0].pk])
     with mock.patch.object(ProductViewSet, "get_object", lambda self: None):

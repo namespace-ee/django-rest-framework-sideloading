@@ -22,11 +22,22 @@ class SideLoadableSerializer(serializers.Serializer):
     Its instance is the primary objects, e.g. a page of them.
     """
 
-    # Like a serializer with many=True, it renders many objects. DRF's browsable API reads this: it then doesn't check
-    # object permissions on the primary objects, or fill its edit forms with them.
-    many = True
-
-    def __init__(self, instance=None, data=empty, relations_to_sideload=None, loaded_lookups=None, **kwargs):
+    def __init__(
+        self,
+        instance=None,
+        data=empty,
+        relations_to_sideload=None,
+        loaded_lookups=None,
+        many_objects=True,
+        primary_kwargs=None,
+        **kwargs,
+    ):
+        # Whether the instance is many primary objects, a page or queryset, or one object. DRF's browsable API reads
+        # many: for many objects it checks no object permissions and fills no edit form with them, like for a
+        # serializer with many=True; for one object it does, as for the view's own serializer.
+        self.many = many_objects
+        # the view's arguments for the primary serializer, from its get_serializer() call
+        self.primary_kwargs = primary_kwargs or {}
         # {name of a requested sideload: its selected source keys, or None for all of them}
         self.relations_to_sideload = relations_to_sideload or {}
         # what the primary objects have loaded, (full, partial) lookups (see loaded_lookups()), None if unknown
@@ -111,10 +122,14 @@ class SideLoadableSerializer(serializers.Serializer):
         return [method] if method is not None else []
 
     def to_representation(self, instance):
-        objects = list(instance)
+        objects = list(instance) if self.many else [instance]
         ret = {}
         for name, field in self.fields.items():
             if name == self.Meta.primary:
+                if self.primary_kwargs:
+                    child = field.child
+                    kwargs = {**child._kwargs, **self.primary_kwargs}
+                    field = type(child)(*child._args, many=True, context=self.context, **kwargs)
                 ret[name] = field.to_representation(objects)
             elif name in self.relations_to_sideload:
                 ret[name] = field.to_representation(
