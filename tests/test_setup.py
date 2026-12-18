@@ -215,7 +215,6 @@ def test_an_unknown_setting_is_refused(api, data):
             api.get(reverse("product-list"), {"sideload": "categories"})
 
 
-@pytest.mark.xfail(strict=True, reason="round 2 P5")
 def test_a_setup_is_checked_once(api, data):
     from unittest import mock
 

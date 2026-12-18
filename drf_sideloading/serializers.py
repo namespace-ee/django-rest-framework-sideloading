@@ -1,3 +1,5 @@
+import copy
+
 from django.core.exceptions import ImproperlyConfigured
 from rest_framework import serializers
 from rest_framework.fields import empty
@@ -52,6 +54,9 @@ class SideLoadableSerializer(serializers.Serializer):
 
     @classmethod
     def check_setup(cls):
+        """Refuses a setup that can't work. A class is checked once: views are created, and check it, per request."""
+        if vars(cls).get("_setup_checked"):
+            return
         meta = getattr(cls, "Meta", None)
         if meta is None or not getattr(meta, "primary", None):
             raise ImproperlyConfigured(
@@ -88,6 +93,7 @@ class SideLoadableSerializer(serializers.Serializer):
             if primary_model is not None:
                 field.check_sources(primary_model, f"{cls.__name__}.{name}", name)
         cls.check_queryset_method_names()
+        cls._setup_checked = True
 
     @classmethod
     def check_queryset_method_names(cls):
@@ -108,6 +114,17 @@ class SideLoadableSerializer(serializers.Serializer):
                 )
             if len(of) > 1:
                 raise ImproperlyConfigured(f"{method}() would narrow both {of[0]} and {of[1]}. Rename one of them.")
+
+    def get_fields(self):
+        """The primary field and the requested sideloads, copied for this response; the others aren't needed."""
+        primary = self.Meta.primary
+        return copy.deepcopy(
+            {
+                name: field
+                for name, field in self._declared_fields.items()
+                if name == primary or name in self.relations_to_sideload
+            }
+        )
 
     def get_sideload_queryset(self, field, queryset):
         """
