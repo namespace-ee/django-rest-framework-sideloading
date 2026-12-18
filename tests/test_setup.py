@@ -142,7 +142,7 @@ def test_method_names_that_collide_are_refused():
 
 
 def test_more_view_methods_of_2x_are_refused():
-    for method in ("get_sideloadable_page", "filter_related_objects", "initialize_serializer"):
+    for method in ("get_sideloadable_page", "get_sideloadable_queryset", "add_sideloading_prefetches"):
         message = refused(
             sideloads(categories=SideloadField(CategorySerializer, source="category")),
             **{method: lambda self, *args: None},
@@ -188,7 +188,6 @@ def test_a_manager_is_taken_as_its_queryset(api, data):
     assert len(response.json()["partners"]) == 4
 
 
-@pytest.mark.xfail(strict=True, reason="round 2 B5")
 def test_methods_of_other_mixins_are_not_taken_for_2x_ones():
     class Other:
         def initialize_serializer(self):

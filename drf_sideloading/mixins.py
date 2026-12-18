@@ -10,21 +10,19 @@ from rest_framework.exceptions import ValidationError
 from drf_sideloading.fields import loaded_lookups
 from drf_sideloading.serializers import UPGRADE, SideLoadableSerializer
 
-# the view methods of drf-sideloading 2.x that a view may override, and what replaces them
+# the view methods of drf-sideloading 2.x that a view may override, and what replaces them; only names no other mixin
+# would use, so that a view isn't refused for an unrelated method of the same name
 REMOVED_METHODS = {
     "add_sideloading_prefetch_filter": "limit sideloads with filter backends on their SideloadFields",
     "get_sideloading_serializer_context": "the sideloading serializer gets the view's get_serializer_context()",
     **dict.fromkeys(
         [
             "add_sideloading_prefetches",
-            "filter_related_objects",
             "get_sideloadable_object_as_queryset",
             "get_sideloadable_page",
             "get_sideloadable_page_from_queryset",
             "get_sideloadable_queryset",
             "get_sideloading_field_sources",
-            "get_source_from_prefetch",
-            "initialize_serializer",
         ],
         "sideloading works through get_serializer(), and each sideload loads as its SideloadField says",
     ),
