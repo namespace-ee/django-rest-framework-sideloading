@@ -87,6 +87,27 @@ class SideLoadableSerializer(serializers.Serializer):
             primary_model = getattr(getattr(primary.child, "Meta", None), "model", None)
             if primary_model is not None:
                 field.check_sources(primary_model, f"{cls.__name__}.{name}", name)
+        cls.check_queryset_method_names()
+
+    @classmethod
+    def check_queryset_method_names(cls):
+        """Refuses get_<field>_queryset() and get_<field>_<source key>_queryset() names that would mean two things."""
+        sideloads = {name: field for name, field in cls._declared_fields.items() if name != cls.Meta.primary}
+        owners = {}
+        for name in sideloads:
+            owners.setdefault(f"get_{name}_queryset", []).append(f"{cls.__name__}.{name}")
+        for name, field in sideloads.items():
+            for key in field.sources if field.is_multi_source else ():
+                owners.setdefault(f"get_{name}_{key}_queryset", []).append(
+                    f"the source '{key}' of {cls.__name__}.{name}"
+                )
+        for method, of in owners.items():
+            if hasattr(SideLoadableSerializer, method):
+                raise ImproperlyConfigured(
+                    f"{of[0]}: its name is taken: {method}() is a method of SideLoadableSerializer. Rename it."
+                )
+            if len(of) > 1:
+                raise ImproperlyConfigured(f"{method}() would narrow both {of[0]} and {of[1]}. Rename one of them.")
 
     def get_sideload_queryset(self, field, queryset):
         """

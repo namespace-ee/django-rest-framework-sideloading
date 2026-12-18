@@ -233,7 +233,8 @@ class SideloadField(serializers.Field):
             # an override can narrow every field differently
             return (self.field_name, source_key)
         methods = self.parent.get_sideload_queryset_methods(self) + self.get_source_methods(source_key)
-        return tuple(method.__func__ for method in methods)
+        # a bound method's function, or a static method itself
+        return tuple(getattr(method, "__func__", method) for method in methods)
 
     def get_source_methods(self, source_key):
         """The serializer's get_<field>_<source key>_queryset() for a source of a multi-source sideload."""

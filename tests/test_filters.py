@@ -2,7 +2,6 @@
 
 from unittest import mock
 
-import pytest
 from django.db import connection
 from django.db.models import Count, Prefetch
 from django.test import override_settings
@@ -201,7 +200,6 @@ def test_a_field_method_narrows_the_field_queryset_once(api, data):
     assert len(calls) == 1
 
 
-@pytest.mark.xfail(strict=True, reason="review S3")
 def test_a_static_method_can_narrow_a_sideload(api, data):
     class Sideloads(SideLoadableSerializer):
         products = ProductSerializer(many=True)

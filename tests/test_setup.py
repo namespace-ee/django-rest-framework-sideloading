@@ -128,7 +128,6 @@ def test_a_sliced_prefetch_source_is_refused():
     assert "can't be sliced" in refused(sideloads(partners=field))
 
 
-@pytest.mark.xfail(strict=True, reason="review S3")
 def test_method_names_that_collide_are_refused():
     both = {"main": "supplier", "backup": "backup_supplier"}
     message = refused(
