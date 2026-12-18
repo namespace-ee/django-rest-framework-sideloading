@@ -206,7 +206,6 @@ def test_methods_of_other_mixins_are_not_taken_for_2x_ones():
     view()
 
 
-@pytest.mark.xfail(strict=True, reason="round 2 B8")
 def test_an_unknown_setting_is_refused(api, data):
     from django.test import override_settings
     from django.urls import reverse

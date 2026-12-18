@@ -9,6 +9,7 @@ They are read when used, so that override_settings() works in tests.
 """
 
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from django.utils.module_loading import import_string
 
 DEFAULTS = {
@@ -20,7 +21,14 @@ DEFAULTS = {
 
 
 def get_setting(name):
-    return getattr(settings, "DRF_SIDELOADING", {}).get(name, DEFAULTS[name])
+    project = getattr(settings, "DRF_SIDELOADING", {})
+    # a misspelled key would leave its setting, a default filter backend for example, silently unset
+    unknown = sorted(set(project) - set(DEFAULTS))
+    if unknown:
+        raise ImproperlyConfigured(
+            f"DRF_SIDELOADING has unknown settings: {', '.join(unknown)}. The settings are: {', '.join(DEFAULTS)}."
+        )
+    return project.get(name, DEFAULTS[name])
 
 
 def get_default_filter_backends():
