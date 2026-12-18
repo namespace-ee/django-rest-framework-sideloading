@@ -166,7 +166,6 @@ def get_with(api, serializer_class, sideload):
     return response.json()
 
 
-@pytest.mark.xfail(strict=True, reason="review F1")
 def test_overriding_the_source_hook_narrows_every_source(api, data):
     class Sideloads(SideLoadableSerializer):
         products = ProductSerializer(many=True)
@@ -184,7 +183,6 @@ def test_overriding_the_source_hook_narrows_every_source(api, data):
     assert names(body["suppliers"]) == {"Supplier2", "Supplier3", "Supplier4"}
 
 
-@pytest.mark.xfail(strict=True, reason="review F2")
 def test_a_field_method_narrows_the_field_queryset_once(api, data):
     calls = []
 

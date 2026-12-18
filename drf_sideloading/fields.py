@@ -80,25 +80,28 @@ class SideloadField(serializers.Field):
         if not instances:
             return []
         loaded = self.parent.loaded_sources
+        queryset = self.get_queryset()
         selected = [
             (self.get_source_cache_key(source, key), source, key)
             for key, source in self.sources.items()
             if source_keys is None or key in source_keys
         ]
         self.load_sources(
-            instances, [(cache_key, source, key) for cache_key, source, key in selected if cache_key not in loaded]
+            instances,
+            queryset,
+            [(cache_key, source, key) for cache_key, source, key in selected if cache_key not in loaded],
         )
         objects = {}
         for cache_key, _, _ in selected:
             for obj in loaded[cache_key]:
                 objects.setdefault(obj.pk, obj)
         objects = list(objects.values())
-        lookups = self.get_queryset()._prefetch_related_lookups
+        lookups = queryset._prefetch_related_lookups
         if objects and lookups:
             prefetch_related_objects(objects, *lookups)
         return objects
 
-    def load_sources(self, instances, pending):
+    def load_sources(self, instances, queryset, pending):
         """
         Loads the sources with one query: the field's queryset, limited by the filter backends, with each source as a
         condition and the conditions OR-ed. With more than one source each object is tagged with the sources it belongs
@@ -116,7 +119,7 @@ class SideloadField(serializers.Field):
         if not pending:
             return
         # the queryset's prefetches run later, once on the objects of all sources
-        queryset = self.get_queryset().prefetch_related(None)
+        queryset = queryset.prefetch_related(None)
         queryset = filter_queryset(self.context.get("request"), queryset, self.get_filter_backends())
         conditions = [
             (cache_key, self.get_source_condition(instances, source, key)) for cache_key, source, key in pending
@@ -158,11 +161,12 @@ class SideloadField(serializers.Field):
     def get_source_condition(self, instances, source, source_key):
         """
         The condition for the objects of one source: what its lookup leads to from the page, narrowed by a Prefetch
-        source's queryset and by the serializer's get_<field>_<source key>_queryset().
+        source's queryset and by the serializer's get_sideload_source_queryset(), with its
+        get_<field>_<source key>_queryset().
         """
         condition = page_condition(instances, lookup_of(source))
         own_queryset = source.queryset if isinstance(source, Prefetch) else None
-        if own_queryset is not None or self.parent.get_sideload_queryset_methods(self, source_key):
+        if own_queryset is not None or self.get_source_methods(source_key) or overrides(self.parent, SOURCE_HOOK):
             narrowed = self.model._default_manager.all() if own_queryset is None else own_queryset.all()
             narrowed = self.parent.get_sideload_source_queryset(self, narrowed, source_key)
             condition &= Q(pk__in=narrowed.values("pk"))
@@ -180,22 +184,28 @@ class SideloadField(serializers.Field):
 
     def get_queryset_methods_key(self, source_key):
         """What tells this field's queryset for a source apart from another field's: the serializer's methods for it."""
-        from drf_sideloading.serializers import SideLoadableSerializer
-
-        parent = type(self.parent)
-        if (
-            parent.get_sideload_queryset is not SideLoadableSerializer.get_sideload_queryset
-            or parent.get_sideload_source_queryset is not SideLoadableSerializer.get_sideload_source_queryset
-        ):
+        if overrides(self.parent, FIELD_HOOK) or overrides(self.parent, SOURCE_HOOK):
             # an override can narrow every field differently
             return (self.field_name, source_key)
-        methods = self.parent.get_sideload_queryset_methods(self) + self.parent.get_sideload_queryset_methods(
-            self, source_key
-        )
+        methods = self.parent.get_sideload_queryset_methods(self) + self.get_source_methods(source_key)
         return tuple(method.__func__ for method in methods)
+
+    def get_source_methods(self, source_key):
+        """The serializer's get_<field>_<source key>_queryset() for a source of a multi-source sideload."""
+        return [] if source_key is None else self.parent.get_sideload_queryset_methods(self, source_key)
 
     def to_representation(self, value):
         return self.serializer_class(value, many=True, context=self.context).data
+
+
+FIELD_HOOK, SOURCE_HOOK = "get_sideload_queryset", "get_sideload_source_queryset"
+
+
+def overrides(serializer, name):
+    """Whether the sideloading serializer overrides one of its hooks for narrowing sideloads."""
+    from drf_sideloading.serializers import SideLoadableSerializer
+
+    return getattr(type(serializer), name) is not getattr(SideLoadableSerializer, name)
 
 
 def page_condition(instances, lookup):
