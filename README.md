@@ -32,7 +32,7 @@ Upgrading from 2.x? Sideloads are now declared as `SideloadField`s, and `Meta.pr
 
 | Django       | Python           | Django REST framework |
 | ------------ | ---------------- | --------------------- |
-| 5.2 LTS      | 3.10 – 3.14      | 3.16+                 |
+| 5.2 LTS      | 3.11 – 3.14      | 3.16+                 |
 | 6.0          | 3.12 – 3.14      | 3.16+                 |
 | 6.1          | 3.12 – 3.15      | 3.18+                 |
 
@@ -226,7 +226,7 @@ Or make them the project's default, for every `SideloadField` that doesn't set i
 `filter_backends=[]` then opts out:
 
 ```python
-DRF_SIDELOADING = {
+REST_FRAMEWORK_SIDELOADING = {
     "DEFAULT_FILTER_BACKENDS": ["myproject.sideloading.ReadableFilter"],
 }
 ```
@@ -303,9 +303,9 @@ class ProductViewSet(SideloadableRelationsMixin, viewsets.ModelViewSet):
 A setup that can't work raises `ImproperlyConfigured`, with what to change, when the view is first created: on its
 first request, or in a test that requests it. That includes a source that isn't a path of relations to its
 serializer's model, a queryset of another model or a sliced one, method names that mean two things, and a 2.x setup.
-A sideloading serializer chosen per request is checked when it is first used, and an unknown `DRF_SIDELOADING` setting
-raises when a sideloading request reads the settings. `manage.py check` doesn't run these checks: a test that requests
-each sideloading view does.
+A sideloading serializer chosen per request is checked when it is first used, and an unknown
+`REST_FRAMEWORK_SIDELOADING` setting raises when a sideloading request reads the settings. `manage.py check` doesn't
+run these checks: a test that requests each sideloading view does.
 
 ## Performance
 
@@ -371,7 +371,7 @@ By default the schema documents the responses without sideloads: OpenAPI describ
 one per query parameter. To document them as the plain response or the sideloaded one, turn it on:
 
 ```python
-DRF_SIDELOADING = {
+REST_FRAMEWORK_SIDELOADING = {
     "SCHEMA_INCLUDE_SIDELOADED_RESPONSES": True,
 }
 ```
@@ -446,7 +446,7 @@ class ReadableFilter(BaseSideloadFilter):
         return queryset.readable(user=request.user)
 
 
-DRF_SIDELOADING = {
+REST_FRAMEWORK_SIDELOADING = {
     "DEFAULT_FILTER_BACKENDS": ["myproject.sideloading.ReadableFilter"],
 }
 ```

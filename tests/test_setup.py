@@ -212,7 +212,7 @@ def test_an_unknown_setting_is_refused(api, data):
     from django.test import override_settings
     from django.urls import reverse
 
-    with override_settings(DRF_SIDELOADING={"DEFAULT_FILTER_BACKEND": []}):
+    with override_settings(REST_FRAMEWORK_SIDELOADING={"DEFAULT_FILTER_BACKEND": []}):
         with pytest.raises(ImproperlyConfigured, match="DEFAULT_FILTER_BACKEND"):
             api.get(reverse("product-list"), {"sideload": "categories"})
 

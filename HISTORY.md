@@ -26,16 +26,16 @@ load them. See [Upgrading from 2.x](README.md#upgrading-from-2x) in the README.
 ### Added
 
 - Filter backends: `BaseSideloadFilter.filter_sideload_queryset(request, queryset, view)`, per field, on a
-  `SideloadField` subclass, or as the project's `DRF_SIDELOADING["DEFAULT_FILTER_BACKENDS"]`.
+  `SideloadField` subclass, or as the project's `REST_FRAMEWORK_SIDELOADING["DEFAULT_FILTER_BACKENDS"]`.
 - Narrowing per request: `get_<field>_queryset()` and `get_<field>_<source key>_queryset()` on the sideloading
   serializer, or `get_sideload_queryset()` and `get_sideload_source_queryset()` for many fields at once.
 - Sources by a reverse relation's accessor (`note_set`) as well as its name in a query (`note`).
 - `sideloading_actions`, the actions that sideload; `HEAD` requests sideload as `GET` ones do.
 - Setup checks: sources that aren't a path of relations to their serializer's model, querysets of another model or
-  sliced ones, method names that mean two things, and unknown `DRF_SIDELOADING` settings stop the view.
-- `DRF_SIDELOADING["SCHEMA_INCLUDE_SIDELOADED_RESPONSES"]` documents sideloaded responses in the schema.
+  sliced ones, method names that mean two things, and unknown `REST_FRAMEWORK_SIDELOADING` settings stop the view.
+- `REST_FRAMEWORK_SIDELOADING["SCHEMA_INCLUDE_SIDELOADED_RESPONSES"]` documents sideloaded responses in the schema.
 - `SideloadableSerializer`, the serializer's name spelled as the rest; `SideLoadableSerializer` still works.
-- Python 3.15, with Django 6.1.
+- Python 3.15, with Django 6.1. Python 3.10 is no longer tested.
 
 ### Performance
 

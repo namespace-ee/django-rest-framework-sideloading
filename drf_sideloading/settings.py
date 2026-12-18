@@ -1,7 +1,7 @@
 """
-The library's settings, in a DRF_SIDELOADING dict of the project's settings:
+The library's settings, in a REST_FRAMEWORK_SIDELOADING dict of the project's settings:
 
-    DRF_SIDELOADING = {
+    REST_FRAMEWORK_SIDELOADING = {
         "DEFAULT_FILTER_BACKENDS": ["myproject.sideloading.ReadableFilter"],
     }
 
@@ -23,12 +23,13 @@ DEFAULTS = {
 
 
 def _get_setting(name):
-    project = getattr(settings, "DRF_SIDELOADING", {})
+    project = getattr(settings, "REST_FRAMEWORK_SIDELOADING", {})
     # a misspelled key would leave its setting, a default filter backend for example, silently unset
     unknown = sorted(set(project) - set(DEFAULTS))
     if unknown:
         raise ImproperlyConfigured(
-            f"DRF_SIDELOADING has unknown settings: {', '.join(unknown)}. The settings are: {', '.join(DEFAULTS)}."
+            f"REST_FRAMEWORK_SIDELOADING has unknown settings: {', '.join(unknown)}. "
+            f"The settings are: {', '.join(DEFAULTS)}."
         )
     return project.get(name, DEFAULTS[name])
 
