@@ -1,67 +1,81 @@
-from collections import OrderedDict
-
+from django.core.exceptions import ImproperlyConfigured
 from rest_framework import serializers
-from rest_framework.fields import SkipField, empty
+from rest_framework.fields import empty
+
+from drf_sideloading.fields import SideloadField
+
+UPGRADE = "See the upgrade notes of drf-sideloading 3.0 in HISTORY.md."
 
 
 class SideLoadableSerializer(serializers.Serializer):
-    fields_to_load = None
-    relations_to_sideload = None
+    """
+    The response to a sideloading request: the primary objects under Meta.primary, rendered by a serializer with
+    many=True, and each requested sideload, a SideloadField.
+
+        class ProductSideloadableSerializer(SideLoadableSerializer):
+            products = ProductSerializer(many=True)
+            categories = SideloadField(CategorySerializer, source="category")
+
+            class Meta:
+                primary = "products"
+
+    Its instance is the primary objects, e.g. a page of them.
+    """
 
     def __init__(self, instance=None, data=empty, relations_to_sideload=None, **kwargs):
-        self.relations_to_sideload = relations_to_sideload
-        self.fields_to_load = [self.Meta.primary] + list(relations_to_sideload.keys())
-        super(SideLoadableSerializer, self).__init__(instance=instance, data=data, **kwargs)
+        # {name of a requested sideload: its selected source keys, or None for all of them}
+        self.relations_to_sideload = relations_to_sideload or {}
+        # the objects each source loaded for this response, shared by the fields given the same source
+        self.loaded_sources = {}
+        super().__init__(instance=instance, data=data, **kwargs)
 
     @classmethod
     def many_init(cls, *args, **kwargs):
-        raise NotImplementedError("Sideloadable serializer with many=True has not been implemented")
+        raise NotImplementedError("A sideloadable serializer with many=True has not been implemented")
 
     @classmethod
     def check_setup(cls):
-        # Check Meta class
-        if not cls._declared_fields:
-            raise ValueError("Setup error, no cls._declared_fields")
-        if not getattr(cls, "Meta", None) or not getattr(cls.Meta, "primary", None):
-            raise ValueError("Sideloadable serializer must have a Meta class defined with the 'primary' field name!")
-        if cls.Meta.primary not in cls._declared_fields:
-            raise ValueError("Sideloadable serializer Meta.primary must point to a field in the serializer!")
-        if getattr(cls.Meta, "prefetches", None):
-            if not isinstance(cls.Meta.prefetches, dict):
-                raise ValueError("Sideloadable serializer Meta attribute 'prefetches' must be a dict.")
-
-        # check serializer fields:
-        for name, field in cls._declared_fields.items():
-            if not getattr(field, "many", None):
-                raise ValueError(f"SideLoadable field '{name}' must be set as many=True")
-            if not isinstance(field.child, serializers.ModelSerializer):
-                raise ValueError(f"SideLoadable field '{name}' serializer must be inherited from ModelSerializer")
+        meta = getattr(cls, "Meta", None)
+        if meta is None or not getattr(meta, "primary", None):
+            raise ImproperlyConfigured(
+                f"{cls.__name__} must have a Meta class that names its primary field: Meta.primary"
+            )
+        if hasattr(meta, "prefetches"):
+            raise ImproperlyConfigured(
+                f"{cls.__name__}.Meta.prefetches is not supported since drf-sideloading 3.0: declare each sideload "
+                f"as a SideloadField with its source and queryset. {UPGRADE}"
+            )
+        fields = cls._declared_fields
+        primary = fields.get(meta.primary)
+        if primary is None:
+            raise ImproperlyConfigured(f"{cls.__name__}.Meta.primary: '{meta.primary}' is not one of its fields")
+        if not isinstance(primary, serializers.ListSerializer):
+            raise ImproperlyConfigured(f"{cls.__name__}.{meta.primary}, the primary field, must be set as many=True")
+        for name, field in fields.items():
+            if name == meta.primary:
+                continue
+            if isinstance(field, serializers.ListSerializer):
+                serializer = type(field.child).__name__
+                raise ImproperlyConfigured(
+                    f"{cls.__name__}.{name}: since drf-sideloading 3.0 a sideload is a SideloadField: "
+                    f"SideloadField({serializer}, source=...) in place of {serializer}(many=True). {UPGRADE}"
+                )
+            if not isinstance(field, SideloadField):
+                raise ImproperlyConfigured(f"{cls.__name__}.{name} must be a SideloadField")
+            if getattr(getattr(field.serializer_class, "Meta", None), "model", None) is None:
+                raise ImproperlyConfigured(
+                    f"{cls.__name__}.{name}: {field.serializer_class.__name__} must be a ModelSerializer, the model "
+                    "of its Meta is what the sideload loads"
+                )
 
     def to_representation(self, instance):
-        """
-        Object instance -> Dict of primitive datatypes.
-        """
-        ret = OrderedDict()
-        fields = [
-            f
-            for f in self.fields.values()
-            if not f.write_only and f.source in instance.keys() and f.field_name in self.fields_to_load
-        ]
-
-        for field in fields:
-            try:
-                attribute = field.get_attribute(instance)
-            except SkipField:
-                continue
-
-            # We skip `to_representation` for `None` values so that fields do
-            # not have to explicitly deal with that case.
-            #
-            # For related fields with `use_pk_only_optimization` we need to
-            # resolve the pk value.
-            if getattr(attribute, "pk", attribute) is None:
-                ret[field.field_name] = None
-            else:
-                ret[field.field_name] = field.to_representation(attribute)
-
+        objects = list(instance)
+        ret = {}
+        for name, field in self.fields.items():
+            if name == self.Meta.primary:
+                ret[name] = field.to_representation(objects)
+            elif name in self.relations_to_sideload:
+                ret[name] = field.to_representation(
+                    field.get_related_objects(objects, self.relations_to_sideload[name])
+                )
         return ret
