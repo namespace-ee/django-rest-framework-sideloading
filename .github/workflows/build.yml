@@ -28,14 +28,13 @@ jobs:
         run: uv run ruff format --check .
 
   test:
-    name: Test (Python ${{ matrix.version.python }}, Django ${{ matrix.version.django }})
+    name: Test (Python ${{ matrix.version.python }}, Django ${{ matrix.version.django }}${{ matrix.version.label && format(', {0}', matrix.version.label) || '' }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         version:
-          # Django 5.2 LTS - Python 3.10 … 3.14
-          - { python: "3.10", django: "5.2" }
+          # Django 5.2 LTS - Python 3.11 … 3.14
           - { python: "3.11", django: "5.2" }
           - { python: "3.12", django: "5.2" }
           - { python: "3.13", django: "5.2" }
@@ -44,10 +43,13 @@ jobs:
           - { python: "3.12", django: "6.0" }
           - { python: "3.13", django: "6.0" }
           - { python: "3.14", django: "6.0" }
-          # Django 6.1 - Python 3.12, 3.13, 3.14
+          # Django 6.1 - Python 3.12 … 3.15
           - { python: "3.12", django: "6.1" }
           - { python: "3.13", django: "6.1" }
           - { python: "3.14", django: "6.1" }
+          - { python: "3.15", django: "6.1" }
+          # drf-spectacular is optional
+          - { python: "3.13", django: "6.1", spectacular: none, label: without drf-spectacular }
 
     steps:
       - uses: actions/checkout@v6
@@ -61,7 +63,15 @@ jobs:
         run: uv python install ${{ matrix.version.python }}
 
       - name: Test
-        run: uv run --python ${{ matrix.version.python }} --all-extras --with 'Django>=${{ matrix.version.django }},<${{ matrix.version.django }}.99' pytest tests/ -v
+        env:
+          DRF: ${{ matrix.version.drf || '>=3.16' }}
+          SPECTACULAR: ${{ matrix.version.spectacular || '>=0.28' }}
+        run: |
+          extras=(--all-extras --with "drf-spectacular$SPECTACULAR")
+          if [ "$SPECTACULAR" = "none" ]; then extras=(); fi
+          uv run --python ${{ matrix.version.python }} "${extras[@]}" \
+            --with 'Django>=${{ matrix.version.django }},<${{ matrix.version.django }}.99' \
+            --with "djangorestframework$DRF" pytest tests/ -v
 
   build:
     name: Build package
