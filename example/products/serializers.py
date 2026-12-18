@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from drf_sideloading.fields import SideloadField
-from drf_sideloading.serializers import SideLoadableSerializer
+from drf_sideloading.serializers import SideloadableSerializer
 
 from .models import Category, Partner, Product, Supplier
 
@@ -30,7 +30,7 @@ class ProductSerializer(serializers.ModelSerializer):
         fields = "__all__"
 
 
-class CategorySideloadableSerializer(SideLoadableSerializer):
+class CategorySideloadableSerializer(SideloadableSerializer):
     categories = CategorySerializer(many=True)
     # ProductSerializer renders the products' partners
     products = SideloadField(ProductSerializer, queryset=Product.objects.prefetch_related("partners"))
@@ -42,7 +42,7 @@ class CategorySideloadableSerializer(SideLoadableSerializer):
         primary = "categories"
 
 
-class ProductSideloadableSerializer(SideLoadableSerializer):
+class ProductSideloadableSerializer(SideloadableSerializer):
     products = ProductSerializer(many=True)
     categories = SideloadField(CategorySerializer, source="category")
     suppliers = SideloadField(SupplierSerializer, source="supplier")

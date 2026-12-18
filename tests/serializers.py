@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from drf_sideloading.fields import SideloadField
-from drf_sideloading.serializers import SideLoadableSerializer
+from drf_sideloading.serializers import SideloadableSerializer
 from tests.models import Category, Partner, Product, ProductMetadata, Supplier, SupplierMetadata
 
 
@@ -49,7 +49,7 @@ class ProductSerializer(serializers.ModelSerializer):
 suppliers = Supplier.objects.select_related("metadata")
 
 
-class CategorySideloadableSerializer(SideLoadableSerializer):
+class CategorySideloadableSerializer(SideloadableSerializer):
     categories = CategorySerializer(many=True)
     products = SideloadField(ProductSerializer)
     suppliers = SideloadField(SupplierSerializer, source="products__supplier", queryset=suppliers)
@@ -59,7 +59,7 @@ class CategorySideloadableSerializer(SideLoadableSerializer):
         primary = "categories"
 
 
-class ProductSideloadableSerializer(SideLoadableSerializer):
+class ProductSideloadableSerializer(SideloadableSerializer):
     products = ProductSerializer(many=True)
     categories = SideloadField(CategorySerializer, source="category")
     main_suppliers = SideloadField(SupplierSerializer, source="supplier", queryset=suppliers)
@@ -76,7 +76,7 @@ class ProductSideloadableSerializer(SideLoadableSerializer):
         primary = "products"
 
 
-class NewProductSideloadableSerializer(SideLoadableSerializer):
+class NewProductSideloadableSerializer(SideloadableSerializer):
     """The sideloads of API version 2.0.0, under new names"""
 
     products = ProductSerializer(many=True)

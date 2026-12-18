@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import ValidationError
 
 from drf_sideloading.fields import loaded_lookups
-from drf_sideloading.serializers import UPGRADE, SideLoadableSerializer
+from drf_sideloading.serializers import UPGRADE, SideloadableSerializer
 
 # the view methods of drf-sideloading 2.x that a view may override, and what replaces them; only names no other mixin
 # would use, so that a view isn't refused for an unrelated method of the same name
@@ -55,9 +55,9 @@ class SideloadableRelationsMixin:
     def check_sideloading_serializer_class(self, sideloading_serializer_class):
         if not sideloading_serializer_class:
             raise ImproperlyConfigured(f"{type(self).__name__}: sideloading_serializer_class not found")
-        if not issubclass(sideloading_serializer_class, SideLoadableSerializer):
+        if not issubclass(sideloading_serializer_class, SideloadableSerializer):
             raise ImproperlyConfigured(
-                f"{type(self).__name__}: sideloading_serializer_class must be a SideLoadableSerializer subclass"
+                f"{type(self).__name__}: sideloading_serializer_class must be a SideloadableSerializer subclass"
             )
         sideloading_serializer_class.check_setup()
 

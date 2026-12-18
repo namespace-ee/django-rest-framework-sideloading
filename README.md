@@ -40,10 +40,10 @@ Upgrading from 2.x? Sideloads are now declared as `SideloadField`s, and `Meta.pr
 
     ```python
     from drf_sideloading.fields import SideloadField
-    from drf_sideloading.serializers import SideLoadableSerializer
+    from drf_sideloading.serializers import SideloadableSerializer
 
 
-    class ProductSideloadableSerializer(SideLoadableSerializer):
+    class ProductSideloadableSerializer(SideloadableSerializer):
         products = ProductSerializer(many=True)
         categories = SideloadField(CategorySerializer, source="category")
         primary_suppliers = SideloadField(SupplierSerializer, source="primary_supplier")
@@ -129,7 +129,7 @@ SideloadField(serializer_class, *, source=None, queryset=None, filter_backends=N
 suppliers = Supplier.objects.select_related("address").prefetch_related("certificates")
 
 
-class ProductSideloadableSerializer(SideLoadableSerializer):
+class ProductSideloadableSerializer(SideloadableSerializer):
     products = ProductSerializer(many=True)
     active_partners = SideloadField(
         PartnerSerializer, source=Prefetch("partners", queryset=Partner.objects.filter(is_active=True))
@@ -160,7 +160,7 @@ class ReadableFilter(BaseSideloadFilter):
         return queryset.filter(organization=request.user.organization)
 
 
-class ProductSideloadableSerializer(SideLoadableSerializer):
+class ProductSideloadableSerializer(SideloadableSerializer):
     products = ProductSerializer(many=True)
     partners = SideloadField(PartnerSerializer, filter_backends=[ReadableFilter])
 ```
@@ -196,7 +196,7 @@ time goes in methods of the sideloading serializer, called for each request with
 - `get_<field>_<source key>_queryset(self, queryset)` narrows one source of a multi-source sideload.
 
 ```python
-class ProductSideloadableSerializer(SideLoadableSerializer):
+class ProductSideloadableSerializer(SideloadableSerializer):
     products = ProductSerializer(many=True)
     partners = SideloadField(PartnerSerializer)
     suppliers = SideloadField(
@@ -338,7 +338,7 @@ class ProductSideloadableSerializer(SideLoadableSerializer):
 
 
 # 3.0
-class ProductSideloadableSerializer(SideLoadableSerializer):
+class ProductSideloadableSerializer(SideloadableSerializer):
     products = ProductSerializer(many=True)
     categories = SideloadField(CategorySerializer, source="category")
     suppliers = SideloadField(

@@ -11,7 +11,7 @@ from rest_framework import serializers
 
 from drf_sideloading.fields import SideloadField
 from drf_sideloading.filters import BaseSideloadFilter
-from drf_sideloading.serializers import SideLoadableSerializer
+from drf_sideloading.serializers import SideloadableSerializer
 from tests.models import (
     Brand,
     Category,
@@ -49,7 +49,7 @@ def get(api, sideload, fields, view=ProductViewSet, queryset=None, pk=None, **pa
     primary = f"{model.__name__.lower()}s" if model is Product else "categories"
     attrs = {primary: name_serializer(model)(many=True), "Meta": type("Meta", (), {"primary": primary}), **fields}
     patches = [
-        mock.patch.object(view, "sideloading_serializer_class", type("Sideloads", (SideLoadableSerializer,), attrs))
+        mock.patch.object(view, "sideloading_serializer_class", type("Sideloads", (SideloadableSerializer,), attrs))
     ]
     patches.append(mock.patch.object(view, "serializer_class", name_serializer(model)))
     if queryset is not None:
@@ -230,7 +230,7 @@ def test_a_sideload_that_narrows_isnt_reused(api, data):
 
 
 def test_a_sideload_with_a_method_isnt_reused(api, data):
-    class Sideloads(SideLoadableSerializer):
+    class Sideloads(SideloadableSerializer):
         products = ProductName(many=True)
         partners = SideloadField(PartnerSerializer)
 
@@ -365,7 +365,7 @@ def test_primary_objects_of_several_classes(data):
     preferred = PreferredPartner.objects.create(name="Preferred", discount=1)
     data.products[3].partners.add(preferred)
 
-    class Sideloads(SideLoadableSerializer):
+    class Sideloads(SideloadableSerializer):
         partners = name_serializer(Partner)(many=True)
         products = SideloadField(ProductName)
 

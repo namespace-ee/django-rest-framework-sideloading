@@ -11,7 +11,7 @@ from django.urls import reverse
 
 from drf_sideloading.fields import SideloadField
 from drf_sideloading.filters import BaseSideloadFilter
-from drf_sideloading.serializers import SideLoadableSerializer
+from drf_sideloading.serializers import SideloadableSerializer
 from tests.models import Partner, Supplier, Tag
 from tests.serializers import PartnerSerializer, ProductSerializer, SupplierSerializer
 from tests.serializers import suppliers as supplier_queryset
@@ -38,7 +38,7 @@ class HidingSideloadField(SideloadField):
 def get(api, sideload, fields, **params):
     """GET /product/ with sideloading serializer of the given SideloadFields."""
     attrs = {"products": ProductSerializer(many=True), "Meta": type("Meta", (), {"primary": "products"}), **fields}
-    serializer_class = type("Sideloads", (SideLoadableSerializer,), attrs)
+    serializer_class = type("Sideloads", (SideloadableSerializer,), attrs)
     with mock.patch.object(ProductViewSet, "sideloading_serializer_class", serializer_class):
         response = api.get(reverse("product-list"), {"sideload": sideload, **params})
     assert response.status_code == 200, response.json()
@@ -122,7 +122,7 @@ def test_the_prefetch_sources_of_a_multi_source_sideload_are_narrowed_on_their_o
 
 
 def test_methods_narrow_a_sideload_per_request(api, data):
-    class Sideloads(SideLoadableSerializer):
+    class Sideloads(SideloadableSerializer):
         products = ProductSerializer(many=True)
         suppliers = SideloadField(SupplierSerializer, source=BOTH, queryset=supplier_queryset)
 
@@ -142,7 +142,7 @@ def test_methods_narrow_a_sideload_per_request(api, data):
 
 
 def test_a_field_with_its_own_methods_shares_nothing_with_one_without(api, data):
-    class Sideloads(SideLoadableSerializer):
+    class Sideloads(SideloadableSerializer):
         products = ProductSerializer(many=True)
         suppliers = SideloadField(SupplierSerializer, source="supplier", queryset=supplier_queryset)
         some_suppliers = SideloadField(SupplierSerializer, source="supplier", queryset=supplier_queryset)
@@ -167,7 +167,7 @@ def get_with(api, serializer_class, sideload):
 
 
 def test_overriding_the_source_hook_narrows_every_source(api, data):
-    class Sideloads(SideLoadableSerializer):
+    class Sideloads(SideloadableSerializer):
         products = ProductSerializer(many=True)
         partners = SideloadField(PartnerSerializer)
         suppliers = SideloadField(SupplierSerializer, source=BOTH, queryset=supplier_queryset)
@@ -186,7 +186,7 @@ def test_overriding_the_source_hook_narrows_every_source(api, data):
 def test_a_field_method_narrows_the_field_queryset_once(api, data):
     calls = []
 
-    class Sideloads(SideLoadableSerializer):
+    class Sideloads(SideloadableSerializer):
         products = ProductSerializer(many=True)
         partners = SideloadField(PartnerSerializer, queryset=Partner.objects.annotate(product_count=Count("products")))
 
@@ -202,7 +202,7 @@ def test_a_field_method_narrows_the_field_queryset_once(api, data):
 
 
 def test_a_static_method_can_narrow_a_sideload(api, data):
-    class Sideloads(SideLoadableSerializer):
+    class Sideloads(SideloadableSerializer):
         products = ProductSerializer(many=True)
         partners = SideloadField(PartnerSerializer)
 
@@ -220,7 +220,7 @@ def test_a_field_method_runs_once_with_a_prefetch_source_or_a_source_hook(api, d
     calls = []
     annotated = Partner.objects.annotate(product_count=Count("products"))
 
-    class WithPrefetch(SideLoadableSerializer):
+    class WithPrefetch(SideloadableSerializer):
         products = ProductSerializer(many=True)
         partners = SideloadField(
             PartnerSerializer,
@@ -235,7 +235,7 @@ def test_a_field_method_runs_once_with_a_prefetch_source_or_a_source_hook(api, d
             calls.append(queryset)
             return queryset.filter(product_count__gte=1)
 
-    class WithSourceHook(SideLoadableSerializer):
+    class WithSourceHook(SideloadableSerializer):
         products = ProductSerializer(many=True)
         partners = SideloadField(PartnerSerializer, queryset=annotated)
 
@@ -266,7 +266,7 @@ def test_backends_and_source_narrowing_start_from_the_field_queryset(api, data):
     Tag.all_objects.create(name="Inactive", active=False)
     data.products[0].tags.add(*Tag.all_objects.all())
 
-    class Sideloads(SideLoadableSerializer):
+    class Sideloads(SideloadableSerializer):
         products = ProductSerializer(many=True)
         # the field's queryset includes the inactive tags; a backend or a source method keeps them
         tags = SideloadField(name_serializer(Tag), queryset=Tag.all_objects.all(), filter_backends=[AllObjects])

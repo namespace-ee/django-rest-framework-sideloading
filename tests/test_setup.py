@@ -7,7 +7,7 @@ from rest_framework import serializers, viewsets
 
 from drf_sideloading.fields import SideloadField
 from drf_sideloading.mixins import SideloadableRelationsMixin
-from drf_sideloading.serializers import SideLoadableSerializer
+from drf_sideloading.serializers import SideloadableSerializer
 from tests.models import Partner, PartnerProxy, PreferredPartner, Product, Supplier
 from tests.serializers import CategorySerializer, ProductSerializer
 
@@ -22,7 +22,7 @@ def sideloads(meta=None, **fields):
     namespace = {"products": ProductSerializer(many=True), **fields}
     if meta is not False:
         namespace["Meta"] = type("Meta", (), meta or {"primary": "products"})
-    return type("Sideloads", (SideLoadableSerializer,), namespace)
+    return type("Sideloads", (SideloadableSerializer,), namespace)
 
 
 def refused(sideloading_serializer_class, **attrs):
@@ -73,7 +73,7 @@ def test_a_sideload_field_takes_a_serializer_class():
 
 
 def test_the_sideloading_serializer_must_be_a_sideloadable_serializer():
-    assert "must be a SideLoadableSerializer subclass" in refused(CategorySerializer)
+    assert "must be a SideloadableSerializer subclass" in refused(CategorySerializer)
 
 
 def test_view_methods_of_2x_are_refused():
@@ -233,3 +233,16 @@ def test_a_setup_is_checked_once(api, data):
             api.get(reverse("product-list"), {"sideload": "categories"})
             api.get(reverse("product-list"))
     assert checks.call_count == 1
+
+
+def test_the_2x_name_of_the_serializer_still_works():
+    from drf_sideloading.serializers import SideLoadableSerializer
+
+    assert SideLoadableSerializer is SideloadableSerializer
+    view_with(
+        type(
+            "Old",
+            (SideLoadableSerializer,),
+            {"products": ProductSerializer(many=True), "Meta": type("Meta", (), {"primary": "products"})},
+        )
+    )()

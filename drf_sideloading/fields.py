@@ -349,9 +349,9 @@ FIELD_HOOK, SOURCE_HOOK = "get_sideload_queryset", "get_sideload_source_queryset
 
 def overrides(serializer, name):
     """Whether the sideloading serializer overrides one of its hooks for narrowing sideloads."""
-    from drf_sideloading.serializers import SideLoadableSerializer
+    from drf_sideloading.serializers import SideloadableSerializer
 
-    return getattr(type(serializer), name) is not getattr(SideLoadableSerializer, name)
+    return getattr(type(serializer), name) is not getattr(SideloadableSerializer, name)
 
 
 def page_condition(model, instances, lookup):

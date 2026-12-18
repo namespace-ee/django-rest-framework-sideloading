@@ -9,12 +9,12 @@ from drf_sideloading.fields import SideloadField
 UPGRADE = 'See "Upgrading from 2.x" in the README of drf-sideloading.'
 
 
-class SideLoadableSerializer(serializers.Serializer):
+class SideloadableSerializer(serializers.Serializer):
     """
     The response to a sideloading request: the primary objects under Meta.primary, rendered by a serializer with
     many=True, and each requested sideload, a SideloadField.
 
-        class ProductSideloadableSerializer(SideLoadableSerializer):
+        class ProductSideloadableSerializer(SideloadableSerializer):
             products = ProductSerializer(many=True)
             categories = SideloadField(CategorySerializer, source="category")
 
@@ -108,9 +108,9 @@ class SideLoadableSerializer(serializers.Serializer):
                     f"the source '{key}' of {cls.__name__}.{name}"
                 )
         for method, of in owners.items():
-            if hasattr(SideLoadableSerializer, method):
+            if hasattr(SideloadableSerializer, method):
                 raise ImproperlyConfigured(
-                    f"{of[0]}: its name is taken: {method}() is a method of SideLoadableSerializer. Rename it."
+                    f"{of[0]}: its name is taken: {method}() is a method of SideloadableSerializer. Rename it."
                 )
             if len(of) > 1:
                 raise ImproperlyConfigured(f"{method}() would narrow both {of[0]} and {of[1]}. Rename one of them.")
@@ -178,3 +178,7 @@ class SideLoadableSerializer(serializers.Serializer):
                     field.get_related_objects(objects, self.relations_to_sideload[name])
                 )
         return ret
+
+
+# the name of 2.x, still accepted
+SideLoadableSerializer = SideloadableSerializer

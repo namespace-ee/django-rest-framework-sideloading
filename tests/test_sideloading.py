@@ -10,7 +10,7 @@ from rest_framework.renderers import BrowsableAPIRenderer, JSONRenderer
 from rest_framework.test import APIRequestFactory
 
 from drf_sideloading.fields import SideloadField
-from drf_sideloading.serializers import SideLoadableSerializer
+from drf_sideloading.serializers import SideloadableSerializer
 from tests.models import Category, Product, ProductMetadata, SupplierMetadata
 from tests.serializers import CategorySerializer, ProductSerializer
 from tests.utils import names
@@ -186,7 +186,7 @@ def test_two_sideloads_of_the_same_source(api, data):
             model = Category
             fields = ["old_name"]
 
-    class Sideloads(SideLoadableSerializer):
+    class Sideloads(SideloadableSerializer):
         products = ProductSerializer(many=True)
         categories = SideloadField(CategorySerializer, source="category")
         old_categories = SideloadField(OldCategorySerializer, source="category")
@@ -275,7 +275,7 @@ def test_the_views_get_serializer_arguments_reach_the_primary_serializer(data):
             for name in set(self.fields) - set(fields or self.fields):
                 self.fields.pop(name)
 
-    class Sideloads(SideLoadableSerializer):
+    class Sideloads(SideloadableSerializer):
         products = NamesOnly(many=True)
         categories = SideloadField(CategorySerializer, source="category")
 
