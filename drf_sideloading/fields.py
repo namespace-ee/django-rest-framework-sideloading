@@ -226,7 +226,11 @@ class SideloadField(serializers.Field):
         querysets = [self.model._default_manager.all(), self.model._base_manager.all()]
         if self.queryset is not None:
             querysets.append(self.queryset)
-            if any(filtered_prefetch(lookup) for lookup in self.queryset._prefetch_related_lookups):
+            # Django skips a Prefetch whose relation or to_attr the objects already have: the view's, not the field's
+            if any(
+                isinstance(lookup, Prefetch) and (lookup.queryset is not None or lookup.to_attr)
+                for lookup in self.queryset._prefetch_related_lookups
+            ):
                 return None
         if not all(loads_as_is(queryset) for queryset in querysets) or self.get_queryset_methods_key(source_key):
             return None

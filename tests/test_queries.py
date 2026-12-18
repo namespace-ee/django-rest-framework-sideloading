@@ -397,7 +397,6 @@ def test_a_deferred_foreign_key_costs_no_query_per_object(api, data):
     assert queried == ["tests_product", "tests_category"]
 
 
-@pytest.mark.xfail(strict=True, reason="round 2 B8")
 def test_a_field_querysets_prefetch_to_an_attribute_applies_to_reused_objects(api, data):
     class PartnerWithSelected(serializers.ModelSerializer):
         selected = serializers.SerializerMethodField()
