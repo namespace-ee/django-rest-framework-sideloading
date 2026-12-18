@@ -28,24 +28,18 @@ class SideloadingAutoSchema(AutoSchema):
         return self.method == "GET" and (action is None or action in self.view.sideloading_actions)
 
     def _get_sideloading_serializer_class(self):
-        serializer_class = self.view.get_sideloading_serializer_class(request=getattr(self.view, "request", None))
-        self.view._check_sideloading_serializer_class(serializer_class)
-        return serializer_class
+        return self.view._get_checked_sideloading_serializer_class(getattr(self.view, "request", None))
 
     def get_override_parameters(self):
         parameters = super().get_override_parameters()
         if not self._is_sideloading_operation():
             return parameters
-        serializer_class = self._get_sideloading_serializer_class()
-        fields = {
-            name: field
-            for name, field in serializer_class._declared_fields.items()
-            if name != serializer_class.Meta.primary
-        }
+        fields = self._get_sideloading_serializer_class()._sideload_fields()
         sideloading_keys = [name for name, field in fields.items() if not field.is_multi_source]
         examples = []
         if sideloading_keys:
             examples.append(
+                # two of them make the comma-separated form plain
                 OpenApiExample(name=_("Regular sideloading"), value=",".join(sideloading_keys[:2]), request_only=True)
             )
         for name, field in fields.items():

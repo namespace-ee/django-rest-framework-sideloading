@@ -86,7 +86,7 @@ def test_view_methods_of_2x_are_refused():
 
 
 def test_a_sideloadable_serializer_with_many_is_refused():
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(TypeError, match="can't be used with many=True"):
         sideloads(categories=SideloadField(CategorySerializer, source="category"))([], many=True)
 
 

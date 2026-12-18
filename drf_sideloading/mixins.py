@@ -10,6 +10,9 @@ from drf_sideloading.serializers import _UPGRADE, SideloadableSerializer
 
 __all__ = ["SideloadableRelationsMixin"]
 
+# the commas between sideloads, not those between the source keys in brackets: a,b[x,y],c
+_SIDELOAD_SEPARATOR = re.compile(r",\s*(?![^\[\]]*\])")
+
 # the view methods of drf-sideloading 2.x that a view may override, and what replaces them; only names no other mixin
 # would use, so that a view isn't refused for an unrelated method of the same name
 _REMOVED_METHODS = {
@@ -58,7 +61,7 @@ class SideloadableRelationsMixin:
 
     def _check_sideloading_serializer_class(self, sideloading_serializer_class):
         if not sideloading_serializer_class:
-            raise ImproperlyConfigured(f"{type(self).__name__}: sideloading_serializer_class not found")
+            raise ImproperlyConfigured(f"{type(self).__name__}: sideloading_serializer_class is not set")
         if not issubclass(sideloading_serializer_class, SideloadableSerializer):
             raise ImproperlyConfigured(
                 f"{type(self).__name__}: sideloading_serializer_class must be a SideloadableSerializer subclass"
@@ -72,14 +75,19 @@ class SideloadableRelationsMixin:
         """
         if self.sideloading_serializer_class is None:
             raise ImproperlyConfigured(
-                f"{type(self).__name__} should either set sideloading_serializer_class or override "
+                f"{type(self).__name__} must set sideloading_serializer_class or override "
                 "get_sideloading_serializer_class()"
             )
         return self.sideloading_serializer_class
 
-    def get_sideloading_serializer(self, *args, **kwargs):
-        serializer_class = self.get_sideloading_serializer_class(request=self.request)
+    def _get_checked_sideloading_serializer_class(self, request):
+        """The sideloading serializer class for the request, checked: one chosen per request is checked when used."""
+        serializer_class = self.get_sideloading_serializer_class(request=request)
         self._check_sideloading_serializer_class(serializer_class)
+        return serializer_class
+
+    def get_sideloading_serializer(self, *args, **kwargs):
+        serializer_class = self._get_checked_sideloading_serializer_class(self.request)
         kwargs.setdefault("context", self.get_serializer_context())
         return serializer_class(*args, **kwargs)
 
@@ -131,14 +139,10 @@ class SideloadableRelationsMixin:
         if not sideload_parameter:
             return None
 
-        serializer_class = self.get_sideloading_serializer_class(request=request)
-        # one chosen per request is checked here, before its fields are read
-        self._check_sideloading_serializer_class(serializer_class)
-        fields = {name: field for name, field in serializer_class._declared_fields.items()}
-        fields.pop(serializer_class.Meta.primary, None)
+        fields = self._get_checked_sideloading_serializer_class(request)._sideload_fields()
 
         relations_to_sideload = {}
-        for param in re.split(r",\s*(?![^\[\]]*\])", sideload_parameter):
+        for param in _SIDELOAD_SEPARATOR.split(sideload_parameter):
             name, bracket, keys = param.partition("[")
             if name not in fields:
                 self._fail_sideload(_("'%(name)s' is not one of the available choices.") % {"name": name})

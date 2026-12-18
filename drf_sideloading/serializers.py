@@ -53,7 +53,10 @@ class SideloadableSerializer(serializers.Serializer):
 
     @classmethod
     def many_init(cls, *args, **kwargs):
-        raise NotImplementedError("A sideloadable serializer with many=True has not been implemented")
+        raise TypeError(
+            f"{cls.__name__} can't be used with many=True: it renders many primary objects itself, with its primary "
+            "field"
+        )
 
     @classmethod
     def check_setup(cls):
@@ -76,9 +79,8 @@ class SideloadableSerializer(serializers.Serializer):
             raise ImproperlyConfigured(f"{cls.__name__}.Meta.primary: '{meta.primary}' is not one of its fields")
         if not isinstance(primary, serializers.ListSerializer):
             raise ImproperlyConfigured(f"{cls.__name__}.{meta.primary}, the primary field, must be set as many=True")
-        for name, field in fields.items():
-            if name == meta.primary:
-                continue
+        primary_model = getattr(getattr(primary.child, "Meta", None), "model", None)
+        for name, field in cls._sideload_fields().items():
             if isinstance(field, serializers.ListSerializer):
                 serializer = type(field.child).__name__
                 raise ImproperlyConfigured(
@@ -92,7 +94,6 @@ class SideloadableSerializer(serializers.Serializer):
                     f"{cls.__name__}.{name}: {field.serializer_class.__name__} must be a ModelSerializer, the model "
                     "of its Meta is what the sideload loads"
                 )
-            primary_model = getattr(getattr(primary.child, "Meta", None), "model", None)
             if primary_model is not None:
                 field._check_sources(primary_model, f"{cls.__name__}.{name}", name)
         cls._check_queryset_method_names()
@@ -101,22 +102,35 @@ class SideloadableSerializer(serializers.Serializer):
     @classmethod
     def _check_queryset_method_names(cls):
         """Refuses get_<field>_queryset() and get_<field>_<source key>_queryset() names that would mean two things."""
-        sideloads = {name: field for name, field in cls._declared_fields.items() if name != cls.Meta.primary}
-        owners = {}
+        sideloads = cls._sideload_fields()
+        # the method name: what it would narrow, the fields' methods first
+        narrowing = {}
         for name in sideloads:
-            owners.setdefault(f"get_{name}_queryset", []).append(f"{cls.__name__}.{name}")
+            narrowing.setdefault(f"get_{name}_queryset", []).append(f"{cls.__name__}.{name}")
         for name, field in sideloads.items():
-            for key in field.sources if field.is_multi_source else ():
-                owners.setdefault(f"get_{name}_{key}_queryset", []).append(
-                    f"the source '{key}' of {cls.__name__}.{name}"
-                )
-        for method, of in owners.items():
+            if field.is_multi_source:
+                for key in field.sources:
+                    narrowing.setdefault(f"get_{name}_{key}_queryset", []).append(
+                        f"the source '{key}' of {cls.__name__}.{name}"
+                    )
+        for method, targets in narrowing.items():
             if hasattr(SideloadableSerializer, method):
                 raise ImproperlyConfigured(
-                    f"{of[0]}: its name is taken: {method}() is a method of SideloadableSerializer. Rename it."
+                    f"{targets[0]}: its name is taken: {method}() is a method of SideloadableSerializer. Rename it."
                 )
-            if len(of) > 1:
-                raise ImproperlyConfigured(f"{method}() would narrow both {of[0]} and {of[1]}. Rename one of them.")
+            if len(targets) > 1:
+                raise ImproperlyConfigured(
+                    f"{method}() would narrow both {targets[0]} and {targets[1]}. Rename one of them."
+                )
+
+    @classmethod
+    def _sideload_fields(cls):
+        """The declared sideloads by name: the declared fields but the primary one."""
+        return {name: field for name, field in cls._declared_fields.items() if name != cls.Meta.primary}
+
+    def _overrides(self, name):
+        """Whether the serializer overrides one of its hooks for narrowing sideloads."""
+        return getattr(type(self), name) is not getattr(SideloadableSerializer, name)
 
     def get_fields(self):
         """The primary field and the requested sideloads, copied for this response; the others aren't needed."""
