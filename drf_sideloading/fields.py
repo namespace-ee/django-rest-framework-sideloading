@@ -175,22 +175,33 @@ class SideloadField(serializers.Field):
     def get_loaded_objects(self, instances, source, source_key):
         """
         A source's objects taken from the primary objects, when the view has loaded them in full and the sideload would
-        load them as they are: no filter backends, no Prefetch queryset, no queryset methods, and a queryset that adds
-        nothing to the objects (see loads_as_is()). None otherwise, and the source is queried.
+        load the same objects, the same way: no filter backends, Prefetch queryset or queryset methods; querysets and
+        managers that add nothing to the objects (see loads_as_is()); no Prefetch with a queryset among the field's
+        prefetches, which Django skips for a relation the objects have loaded; and objects of exactly the field's model,
+        without deferred fields, and without relations the view loaded only partly. None otherwise, and the source is
+        queried.
         """
-        loaded = self.parent.loaded_lookups
-        if loaded is None or self.get_filter_backends():
+        if self.parent.loaded_lookups is None or self.get_filter_backends():
             return None
+        full, partial = self.parent.loaded_lookups
         if isinstance(source, Prefetch) and source.queryset is not None:
             return None
-        if not loads_as_is(self.model._default_manager.all() if self.queryset is None else self.queryset):
-            return None
-        if self.get_queryset_methods_key(source_key):
+        querysets = [self.model._default_manager.all(), self.model._base_manager.all()]
+        if self.queryset is not None:
+            querysets.append(self.queryset)
+            if any(filtered_prefetch(lookup) for lookup in self.queryset._prefetch_related_lookups):
+                return None
+        if not all(loads_as_is(queryset) for queryset in querysets) or self.get_queryset_methods_key(source_key):
             return None
         lookup = lookup_of(source)
-        if lookup not in loaded and not (ALL_FOREIGN_KEYS in loaded and foreign_key(type(instances[0]), lookup)):
+        if lookup not in full and not (ALL_FOREIGN_KEYS in full and foreign_key(type(instances[0]), lookup)):
             return None
-        return cached_objects(instances, lookup)
+        if any(path.startswith(lookup + "__") for path in partial):
+            return None
+        objects = cached_objects(instances, lookup)
+        if objects is None or any(type(obj) is not self.model or obj.get_deferred_fields() for obj in objects):
+            return None
+        return objects
 
     def get_source_condition(self, instances, source, source_key):
         """
@@ -282,18 +293,18 @@ ALL_FOREIGN_KEYS = object()
 
 def loaded_lookups(queryset):
     """
-    The lookups that the queryset loads in full for each of its objects: its plain prefetch_related() lookups and its
-    select_related() relations, with the steps on their way. A Prefetch with a queryset or a to_attr may load only some
-    of the objects, so only the steps on its way count.
+    What the queryset loads for each of its objects, as (full, partial). full: the lookups loaded with all their
+    objects, its plain prefetch_related() lookups and its select_related() relations, with the steps on their way.
+    partial: the lookups of a Prefetch with a queryset, which may load only some of the objects; nothing loaded through
+    them is full either. A Prefetch with a to_attr keeps its objects apart, so only the steps on its way count.
     """
-    lookups = set()
+    lookups, partial = set(), set()
     for lookup in queryset._prefetch_related_lookups:
-        if isinstance(lookup, Prefetch):
-            parts = lookup.prefetch_through.split("__")
-            if lookup.queryset is not None or lookup.to_attr:
-                parts = parts[:-1]
-        else:
-            parts = lookup.split("__")
+        parts = lookup_of(lookup).split("__")
+        if isinstance(lookup, Prefetch) and (lookup.queryset is not None or lookup.to_attr):
+            if filtered_prefetch(lookup):
+                partial.add(lookup.prefetch_through)
+            parts = parts[:-1]
         lookups.update("__".join(parts[: number + 1]) for number in range(len(parts)))
     select_related = queryset.query.select_related
     if select_related is True:
@@ -305,7 +316,17 @@ def loaded_lookups(queryset):
             for name, nested in relations.items():
                 lookups.add(prefix + name)
                 pending.append((prefix + name + "__", nested))
-    return lookups
+    full = {
+        lookup
+        for lookup in lookups
+        if lookup is ALL_FOREIGN_KEYS or not any(lookup == path or lookup.startswith(path + "__") for path in partial)
+    }
+    return full, partial
+
+
+def filtered_prefetch(lookup):
+    """Whether a prefetch lookup may load only some of a relation's objects, into the relation itself."""
+    return isinstance(lookup, Prefetch) and lookup.queryset is not None and not lookup.to_attr
 
 
 def loads_as_is(queryset):
@@ -346,7 +367,8 @@ def cached_objects(instances, lookup):
             elif getattr(field, "attname", None) and getattr(instance, field.attname) is None:
                 continue
             elif field.is_cached(instance):
-                value = getattr(instance, name)
+                # a missing reverse one-to-one is cached as None, and reading it would raise
+                value = field.get_cached_value(instance)
                 if value is not None:
                     found.append(value)
             else:

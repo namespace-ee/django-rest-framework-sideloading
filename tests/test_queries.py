@@ -273,7 +273,6 @@ def test_a_nested_lookup_ending_in_a_foreign_key_to_another_field(api, data):
     assert names(body["brands"]) == {"Brand1"}
 
 
-@pytest.mark.xfail(strict=True, reason="review F6")
 def test_a_missing_reverse_one_to_one_is_reused_as_missing(api, data):
     ProductMetadata.objects.filter(product=data.products[0]).delete()
     fields = {"metadata": SideloadField(ProductMetadataSerializer)}
@@ -284,7 +283,6 @@ def test_a_missing_reverse_one_to_one_is_reused_as_missing(api, data):
         assert queried == view_queries
 
 
-@pytest.mark.xfail(strict=True, reason="review F6")
 def test_a_plain_lookup_through_a_filtered_prefetch_isnt_reused(api, data):
     filtered = Prefetch("partners", queryset=Partner.objects.filter(name="Partner1"))
     for queryset in (
@@ -300,7 +298,6 @@ def test_a_plain_lookup_through_a_filtered_prefetch_isnt_reused(api, data):
         assert names(body["category_products"]) == {"Product1", "Product2", "Product3", "Product4"}
 
 
-@pytest.mark.xfail(strict=True, reason="review F6")
 def test_reused_objects_must_be_of_the_sideloads_model(api, data):
     preferred = PreferredPartner.objects.create(name="Preferred", discount=5)
     data.products[1].partners.add(preferred)
@@ -327,7 +324,6 @@ def test_reused_objects_must_be_of_the_sideloads_model(api, data):
     }
 
 
-@pytest.mark.xfail(strict=True, reason="review F6")
 def test_the_field_querysets_prefetches_apply_to_reused_objects(api, data):
     first_products = Prefetch("products", queryset=Product.objects.filter(name="Product1"))
     field = SideloadField(
@@ -345,7 +341,6 @@ def test_the_field_querysets_prefetches_apply_to_reused_objects(api, data):
     }
 
 
-@pytest.mark.xfail(strict=True, reason="review F6")
 def test_a_queryset_of_another_manager_isnt_reused(api, data):
     active, inactive = Tag.objects.create(name="Active"), Tag.all_objects.create(name="Inactive", active=False)
     data.products[0].tags.add(active, inactive)
@@ -354,7 +349,6 @@ def test_a_queryset_of_another_manager_isnt_reused(api, data):
     assert names(body["tags"]) == {"Active", "Inactive"}
 
 
-@pytest.mark.xfail(strict=True, reason="review F6")
 def test_objects_with_deferred_fields_arent_reused(api, data):
     queryset = Product.objects.select_related("supplier").only("name", "supplier__id")
     _, queried = get(api, "suppliers", REUSABLE, queryset=queryset)
