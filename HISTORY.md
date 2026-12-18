@@ -5,7 +5,7 @@
 Sideloads are declared as fields of the sideloading serializer. Each one loads with a single query after the page of
 primary objects, limited by filter backends. 3.0 breaks 2.x setups on purpose: rather than behave differently, a 2.x
 setup stops the view when it is created, or when a sideloading serializer chosen per request is used, with what to
-change. See [Upgrading from 2.x](#upgrading-from-2x).
+change. See [Upgrading from 2.x](README.md#upgrading-from-2x) in the README.
 
 - `SideloadField(serializer_class, source=..., queryset=..., filter_backends=...)` declares a sideload: its
   serializer, where its objects are (a lookup, a `Prefetch`, or a dict of those for a multi-source sideload), and the
@@ -30,66 +30,6 @@ change. See [Upgrading from 2.x](#upgrading-from-2x).
   `DRF_SIDELOADING["SCHEMA_INCLUDE_SIDELOADED_RESPONSES"]` documents their responses as the plain response or the
   sideloaded one
 - Python 3.15 is supported, with Django 6.1
-
-### Upgrading from 2.x
-
-Declare each sideload as a `SideloadField` and delete `Meta.prefetches`:
-
-```python
-# 2.x
-class ProductSideloadableSerializer(SideLoadableSerializer):
-    products = ProductSerializer(many=True)
-    categories = CategorySerializer(source="category", many=True)
-    suppliers = SupplierSerializer(many=True)
-    partners = PartnerSerializer(many=True)
-
-    class Meta:
-        primary = "products"
-        prefetches = {
-            "categories": "category",
-            "suppliers": {"primary": "primary_supplier", "secondary": "secondary_suppliers"},
-            "partners": Prefetch("partners", queryset=Partner.objects.select_related("country")),
-        }
-
-
-# 3.0
-class ProductSideloadableSerializer(SideLoadableSerializer):
-    products = ProductSerializer(many=True)
-    categories = SideloadField(CategorySerializer, source="category")
-    suppliers = SideloadField(
-        SupplierSerializer, source={"primary": "primary_supplier", "secondary": "secondary_suppliers"}
-    )
-    partners = SideloadField(PartnerSerializer, queryset=Partner.objects.select_related("country"))
-
-    class Meta:
-        primary = "products"
-```
-
-| 2.x | 3.0 |
-| --- | --- |
-| `CategorySerializer(source="category", many=True)` and its entry in `Meta.prefetches` | `SideloadField(CategorySerializer, source="category")` |
-| A list of prefetches for one sideload, `["supplier", "supplier__address"]` | The sideload's lookup as `source`, and what its serializer needs on `queryset`: `source="supplier", queryset=Supplier.objects.select_related("address")` |
-| A `Prefetch` whose queryset loads what the serializer needs | That queryset as the field's `queryset` |
-| A `Prefetch` whose queryset filters, with or without `to_attr` | `source=Prefetch(lookup, queryset=...)`. The `Prefetch` queryset narrows the field's queryset, and `to_attr` is ignored |
-| A multi-source sideload: a dict of sources, or of `{"lookup": ...}` | `source={"primary": "primary_supplier", "secondary": "secondary_suppliers"}`, with the same keys for the client |
-| `add_sideloading_prefetch_filter(source, queryset, request)` on the view | Filter backends on the fields, or `get_<field>_queryset()` on the sideloading serializer |
-| `get_sideloading_serializer_context()` on the view | The view's `get_serializer_context()` |
-
-What else changes:
-
-- Sideloads no longer touch the primary objects. In 2.x, the sideloads' prefetches were added to the view's queryset,
-  so the primary serializer could use them. If it relied on that, prefetch what it needs in the view's
-  `get_queryset()`.
-- Sideloaded objects come from the field's queryset: the model's default manager unless set. In 2.x a foreign key
-  went through the relation, which uses the base manager. With a default manager that filters, soft-deleted rows for
-  example, those objects are no longer sideloaded.
-- A nested lookup is a subquery that joins through the models on the way without their default managers. 2.x
-  prefetched through them, so objects reached only through rows a default manager hides, soft-deleted ones for
-  example, are now sideloaded too.
-- A setup that can't work raises `ImproperlyConfigured`. Some of these raised `ValueError` in 2.x.
-- Requests and responses stay as they were. That includes detail responses, whose primary objects are still a list
-  of one. Two details change: selections of the same sideload add up, `suppliers[primary],suppliers[secondary]` gives both,
-  where in 2.x the last one won; and an unknown name with empty brackets, `nope[]`, is reported as an unknown name.
 
 ## 2.3.1 (2026-12-15)
 

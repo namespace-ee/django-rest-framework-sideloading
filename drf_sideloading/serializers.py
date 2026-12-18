@@ -4,7 +4,7 @@ from rest_framework.fields import empty
 
 from drf_sideloading.fields import SideloadField
 
-UPGRADE = "See the upgrade notes of drf-sideloading 3.0 in HISTORY.md."
+UPGRADE = 'See "Upgrading from 2.x" in the README of drf-sideloading.'
 
 
 class SideLoadableSerializer(serializers.Serializer):
