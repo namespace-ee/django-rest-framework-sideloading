@@ -14,20 +14,13 @@ from .serializers import (
 
 
 class ProductViewSet(SideloadableRelationsMixin, viewsets.ModelViewSet):
-    """
-    A simple ViewSet for viewing and editing products.
-    """
-
-    queryset = Product.objects.prefetch_related("partners")
+    # what ProductSerializer renders, loaded with the products
+    queryset = Product.objects.select_related("category").prefetch_related("secondary_suppliers", "partners")
     serializer_class = ProductSerializer
     sideloading_serializer_class = ProductSideloadableSerializer
 
 
 class CategoryViewSet(SideloadableRelationsMixin, viewsets.ModelViewSet):
-    """
-    A more complex ViewSet with reverse relations.
-    """
-
     queryset = Category.objects.all()
     serializer_class = CategorySerializer
     sideloading_serializer_class = CategorySideloadableSerializer

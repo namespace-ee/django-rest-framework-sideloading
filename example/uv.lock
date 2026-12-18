@@ -60,7 +60,6 @@ provides-extras = ["spectacular"]
 [package.metadata.requires-dev]
 dev = [
     { name = "bump-my-version" },
-    { name = "django-filter" },
     { name = "pytest" },
     { name = "pytest-django" },
     { name = "ruff" },

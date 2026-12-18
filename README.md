@@ -101,6 +101,8 @@ class Product(models.Model):
 
 3. Request `GET /api/products/?sideload=categories,partners`, and get the response above.
 
+A project to run and try is in [the example project](#example-project).
+
 Two things to know from the start:
 
 - **Sideloads return every related object** of the primary objects, whatever the user may see through those models'
@@ -471,9 +473,11 @@ opts out with `filter_backends=[]`.
   gives both, where in 2.x the last one won; and an unknown name with empty brackets, `nope[]`, is reported as an
   unknown name.
 
-## Example Project
+## Example project
 
-Directory `example` contains an example project using django rest framework sideloading library. You can set it up and run it locally using following commands:
+The `example` directory holds a small project with the models of this README: products, categories, suppliers and
+partners. It shows a multi-source sideload, nested lookups, a filter backend, narrowing per request, and a sideload
+taken from what the view loaded. Its README lists requests to try. Set it up, with example data, and run it:
 
 ```shell
 cd example
