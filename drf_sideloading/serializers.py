@@ -68,27 +68,38 @@ class SideLoadableSerializer(serializers.Serializer):
                     "of its Meta is what the sideload loads"
                 )
 
-    def get_sideload_queryset(self, field, queryset, source_key=None):
+    def get_sideload_queryset(self, field, queryset):
         """
-        The queryset a sideload's objects are loaded from, for this request; filter backends are applied after it.
+        A sideload's queryset for this request; the filter backends are applied after it. It calls the serializer's
+        get_<field>_queryset(queryset), if it has one, with self.context["request"] at hand.
 
-        It calls get_<field>_queryset(queryset) if the serializer has that method, and for a source of a multi-source
-        sideload get_<field>_<source key>_queryset(queryset). self.context["request"] is the request. They are the place
-        for narrowing that depends on the request or on the time: a queryset declared in the class is built once, when
-        the class is.
+        This is the place for narrowing that depends on the request or on the time: a queryset declared in the class
+        is built once, when the class is.
 
             def get_services_previous_queryset(self, queryset):
-                return queryset.completed_after(timezone.now() - timedelta(days=30))
+                return queryset.filter(completed_at__gte=timezone.now() - timedelta(days=30))
+        """
+        for method in self.get_sideload_queryset_methods(field):
+            queryset = method(queryset)
+        return queryset
+
+    def get_sideload_source_queryset(self, field, queryset, source_key):
+        """
+        The narrowing of one source of a sideload for this request: get_<field>_<source key>_queryset(queryset), if the
+        serializer has it. queryset is the source's Prefetch queryset, or all objects of the model.
         """
         for method in self.get_sideload_queryset_methods(field, source_key):
             queryset = method(queryset)
         return queryset
 
     def get_sideload_queryset_methods(self, field, source_key=None):
-        names = [f"get_{field.field_name}_queryset"]
-        if source_key is not None:
-            names.append(f"get_{field.field_name}_{source_key}_queryset")
-        return [getattr(self, name) for name in names if hasattr(self, name)]
+        """The serializer's get_<field>_queryset(), or with a source key its get_<field>_<source key>_queryset()."""
+        if source_key is None:
+            name = f"get_{field.field_name}_queryset"
+        else:
+            name = f"get_{field.field_name}_{source_key}_queryset"
+        method = getattr(self, name, None)
+        return [method] if method is not None else []
 
     def to_representation(self, instance):
         objects = list(instance)
