@@ -5,7 +5,7 @@ description = "Extension for Django Rest Framework to enable simple sideloading"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [{ name = "Namespace OÜ", email = "info@namespace.ee" }]
 keywords = ["drf-sideloading", "django", "djangorestframework", "sideloading"]
 classifiers = [

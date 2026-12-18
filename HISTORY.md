@@ -29,7 +29,7 @@ change. See [Upgrading from 2.x](README.md#upgrading-from-2x) in the README.
   own parameters, and as one comma-separated value, as it is read.
   `REST_FRAMEWORK_SIDELOADING["SCHEMA_INCLUDE_SIDELOADED_RESPONSES"]` documents their responses as the plain
   response or the sideloaded one
-- Python 3.11 to 3.15: 3.15 is supported, with Django 6.1, and 3.10 is no longer tested
+- Python 3.11 to 3.15: 3.15 is supported, with Django 6.1, and 3.10, at its end of life, no longer is
 
 ## 2.3.1 (2026-12-15)
 
