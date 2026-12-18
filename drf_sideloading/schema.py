@@ -58,6 +58,9 @@ class SideloadingAutoSchema(AutoSchema):
                 type=OpenApiTypes.STR,
                 location=OpenApiParameter.QUERY,
                 many=True,
+                # one comma-separated value: ?sideload=categories,partners
+                style="form",
+                explode=False,
                 description=_(
                     "Related objects to include in the response, each under its own key next to the primary objects. "
                     "A multi-source sideload can be limited to some of its sources, in square brackets after its "
@@ -92,7 +95,8 @@ class SideloadingAutoSchema(AutoSchema):
             serializer = field.child if name == primary else field.serializer_class()
             properties[name] = build_array_type(self.resolve_serializer(serializer, "response").ref)
         component = ResolvedComponent(
-            name=serializer_class.__name__.removesuffix("Serializer"),
+            # named as drf-spectacular names a serializer: its component_name, or the class name without "Serializer"
+            name=self._get_serializer_name(serializer_class(), "response"),
             type=ResolvedComponent.SCHEMA,
             object=serializer_class,
             schema=build_object_type(properties=properties, required=[primary]),
