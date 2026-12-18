@@ -260,7 +260,9 @@ class SideloadField(serializers.Field):
                 None
             )
             narrowed = self.parent.get_sideload_source_queryset(self, narrowed, source_key)
-            condition &= Q(pk__in=narrowed.values("pk"))
+            # within the page, so that the database needn't run the narrowing on all the objects; the condition stays
+            # outside too, where it can use an index
+            condition &= Q(pk__in=narrowed.filter(condition).values("pk"))
         return condition
 
     def get_source_cache_key(self, source, source_key):

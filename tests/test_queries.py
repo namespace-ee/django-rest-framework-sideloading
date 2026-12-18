@@ -436,7 +436,6 @@ def test_reverse_many_to_many_and_nested_sources_are_a_query_each(api, data):
     assert names(body["suppliers"]) == {"Supplier1", "Supplier2", "Supplier3", "Supplier4"}
 
 
-@pytest.mark.xfail(strict=True, reason="round 2 P3")
 def test_a_narrowed_source_is_narrowed_within_the_page(api, data):
     narrowed = Prefetch("supplier", queryset=Supplier.objects.exclude(name="Supplier2"))
     field = SideloadField(SupplierName, source=narrowed)
