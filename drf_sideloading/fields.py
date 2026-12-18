@@ -137,16 +137,16 @@ class SideloadField(serializers.Field):
 
     def get_loaded_objects(self, instances, source, source_key):
         """
-        A source's objects taken from the primary objects, when the view has loaded them in full and the sideload
-        doesn't narrow them: no filter backends, no Prefetch queryset, no queryset methods and no filters in the
-        field's queryset. None otherwise, and the source is queried.
+        A source's objects taken from the primary objects, when the view has loaded them in full and the sideload would
+        load them as they are: no filter backends, no Prefetch queryset, no queryset methods, and a queryset that adds
+        nothing to the objects (see loads_as_is()). None otherwise, and the source is queried.
         """
         loaded = self.parent.loaded_lookups
         if loaded is None or self.get_filter_backends():
             return None
         if isinstance(source, Prefetch) and source.queryset is not None:
             return None
-        if self.queryset is not None and (self.queryset.query.where or self.queryset.query.is_sliced):
+        if not loads_as_is(self.model._default_manager.all() if self.queryset is None else self.queryset):
             return None
         if self.get_queryset_methods_key(source_key):
             return None
@@ -241,6 +241,25 @@ def loaded_lookups(queryset):
                 lookups.add(prefix + name)
                 pending.append((prefix + name + "__", nested))
     return lookups
+
+
+def loads_as_is(queryset):
+    """
+    Whether the queryset loads all objects of its model and nothing more, as following a relation does: no filters,
+    slicing, select_related(), annotations, deferred fields or ordering. Its prefetch_related() lookups don't count:
+    they run on the sideloaded objects either way.
+    """
+    query = queryset.query
+    return not (
+        query.where
+        or query.is_sliced
+        or query.select_related
+        or query.annotations
+        or query.extra
+        or query.distinct
+        or query.order_by
+        or query.deferred_loading != (frozenset(), True)
+    )
 
 
 def cached_objects(instances, lookup):
