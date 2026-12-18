@@ -6,6 +6,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import ValidationError
 
+from drf_sideloading.fields import loaded_lookups
 from drf_sideloading.serializers import UPGRADE, SideLoadableSerializer
 
 
@@ -79,7 +80,21 @@ class SideloadableRelationsMixin:
             return super().get_serializer(*args, **kwargs)
         instance = args[0] if args else kwargs.pop("instance", None)
         objects = instance if kwargs.pop("many", False) else [instance]
-        return self.get_sideloading_serializer(objects, relations_to_sideload=relations_to_sideload, **kwargs)
+        return self.get_sideloading_serializer(
+            objects,
+            relations_to_sideload=relations_to_sideload,
+            loaded_lookups=getattr(self, "sideloading_loaded_lookups", None),
+            **kwargs,
+        )
+
+    def filter_queryset(self, queryset):
+        """
+        Records what the primary objects will have loaded in full, so that a sideload without filtering takes its
+        objects from them instead of querying again. DRF's list() and get_object() both come through here.
+        """
+        queryset = super().filter_queryset(queryset)
+        self.sideloading_loaded_lookups = loaded_lookups(queryset)
+        return queryset
 
     def get_relations_to_sideload(self, request) -> Optional[Dict]:
         """

@@ -104,9 +104,17 @@ class SideloadField(serializers.Field):
         condition and the conditions OR-ed. With more than one source each object is tagged with the sources it belongs
         to, so that each source is kept as if loaded on its own and another field given the same source reuses it.
         """
+        loaded = self.parent.loaded_sources
+        queried = []
+        for cache_key, source, key in pending:
+            reused = self.get_loaded_objects(instances, source, key)
+            if reused is None:
+                queried.append((cache_key, source, key))
+            else:
+                loaded[cache_key] = reused
+        pending = queried
         if not pending:
             return
-        loaded = self.parent.loaded_sources
         # the queryset's prefetches run later, once on the objects of all sources
         queryset = self.get_queryset().prefetch_related(None)
         queryset = filter_queryset(self.context.get("request"), queryset, self.get_filter_backends())
@@ -126,6 +134,26 @@ class SideloadField(serializers.Field):
         )
         for number, (cache_key, _) in enumerate(conditions):
             loaded[cache_key] = [obj for obj in objects if getattr(obj, f"_sideload_source_{number}")]
+
+    def get_loaded_objects(self, instances, source, source_key):
+        """
+        A source's objects taken from the primary objects, when the view has loaded them in full and the sideload
+        doesn't narrow them: no filter backends, no Prefetch queryset, no queryset methods and no filters in the
+        field's queryset. None otherwise, and the source is queried.
+        """
+        loaded = self.parent.loaded_lookups
+        if loaded is None or self.get_filter_backends():
+            return None
+        if isinstance(source, Prefetch) and source.queryset is not None:
+            return None
+        if self.queryset is not None and (self.queryset.query.where or self.queryset.query.is_sliced):
+            return None
+        if self.get_queryset_methods_key(source_key):
+            return None
+        lookup = lookup_of(source)
+        if lookup not in loaded and not (ALL_FOREIGN_KEYS in loaded and foreign_key(type(instances[0]), lookup)):
+            return None
+        return cached_objects(instances, lookup)
 
     def get_source_condition(self, instances, source, source_key):
         """
@@ -182,6 +210,67 @@ def page_condition(instances, lookup):
         ids = {getattr(instance, field.attname) for instance in instances} - {None}
         return Q(**{f"{field.target_field.name}__in": ids})
     return Q(pk__in=model._base_manager.filter(pk__in=[instance.pk for instance in instances]).values(lookup))
+
+
+ALL_FOREIGN_KEYS = object()
+
+
+def loaded_lookups(queryset):
+    """
+    The lookups that the queryset loads in full for each of its objects: its plain prefetch_related() lookups and its
+    select_related() relations, with the steps on their way. A Prefetch with a queryset or a to_attr may load only some
+    of the objects, so only the steps on its way count.
+    """
+    lookups = set()
+    for lookup in queryset._prefetch_related_lookups:
+        if isinstance(lookup, Prefetch):
+            parts = lookup.prefetch_through.split("__")
+            if lookup.queryset is not None or lookup.to_attr:
+                parts = parts[:-1]
+        else:
+            parts = lookup.split("__")
+        lookups.update("__".join(parts[: number + 1]) for number in range(len(parts)))
+    select_related = queryset.query.select_related
+    if select_related is True:
+        lookups.add(ALL_FOREIGN_KEYS)
+    elif isinstance(select_related, dict):
+        pending = [("", select_related)]
+        while pending:
+            prefix, relations = pending.pop()
+            for name, nested in relations.items():
+                lookups.add(prefix + name)
+                pending.append((prefix + name + "__", nested))
+    return lookups
+
+
+def cached_objects(instances, lookup):
+    """
+    The distinct objects at the end of lookup, from what the instances have loaded: None if a step on the way isn't
+    loaded for every one of them.
+    """
+    for name in lookup.split("__"):
+        found = []
+        for instance in instances:
+            try:
+                field = instance._meta.get_field(name)
+            except FieldDoesNotExist:
+                return None
+            if field.many_to_many or field.one_to_many:
+                if name not in getattr(instance, "_prefetched_objects_cache", {}):
+                    return None
+                found.extend(getattr(instance, name).all())
+            elif getattr(field, "attname", None) and getattr(instance, field.attname) is None:
+                continue
+            elif field.is_cached(instance):
+                value = getattr(instance, name)
+                if value is not None:
+                    found.append(value)
+            else:
+                return None
+        instances = list({obj.pk: obj for obj in found}.values())
+        if not instances:
+            return []
+    return instances
 
 
 def lookup_of(source):

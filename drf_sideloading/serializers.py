@@ -22,9 +22,11 @@ class SideLoadableSerializer(serializers.Serializer):
     Its instance is the primary objects, e.g. a page of them.
     """
 
-    def __init__(self, instance=None, data=empty, relations_to_sideload=None, **kwargs):
+    def __init__(self, instance=None, data=empty, relations_to_sideload=None, loaded_lookups=None, **kwargs):
         # {name of a requested sideload: its selected source keys, or None for all of them}
         self.relations_to_sideload = relations_to_sideload or {}
+        # the lookups the primary objects have loaded in full (see loaded_lookups()), None if unknown
+        self.loaded_lookups = loaded_lookups
         # the objects each source loaded for this response, shared by the fields given the same source
         self.loaded_sources = {}
         super().__init__(instance=instance, data=data, **kwargs)
