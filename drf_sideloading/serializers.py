@@ -68,6 +68,28 @@ class SideLoadableSerializer(serializers.Serializer):
                     "of its Meta is what the sideload loads"
                 )
 
+    def get_sideload_queryset(self, field, queryset, source_key=None):
+        """
+        The queryset a sideload's objects are loaded from, for this request; filter backends are applied after it.
+
+        It calls get_<field>_queryset(queryset) if the serializer has that method, and for a source of a multi-source
+        sideload get_<field>_<source key>_queryset(queryset). self.context["request"] is the request. They are the place
+        for narrowing that depends on the request or on the time: a queryset declared in the class is built once, when
+        the class is.
+
+            def get_services_previous_queryset(self, queryset):
+                return queryset.completed_after(timezone.now() - timedelta(days=30))
+        """
+        for method in self.get_sideload_queryset_methods(field, source_key):
+            queryset = method(queryset)
+        return queryset
+
+    def get_sideload_queryset_methods(self, field, source_key=None):
+        names = [f"get_{field.field_name}_queryset"]
+        if source_key is not None:
+            names.append(f"get_{field.field_name}_{source_key}_queryset")
+        return [getattr(self, name) for name in names if hasattr(self, name)]
+
     def to_representation(self, instance):
         objects = list(instance)
         ret = {}
