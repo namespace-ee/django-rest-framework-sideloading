@@ -7,6 +7,7 @@ from drf_spectacular.utils import (
     OpenApiTypes,
 )
 
+from drf_sideloading.mixins import SideloadableRelationsMixin
 from drf_sideloading.settings import get_setting
 
 
@@ -18,6 +19,9 @@ class SideloadingAutoSchema(AutoSchema):
     """
 
     def sideloads(self):
+        # as the project's DEFAULT_SCHEMA_CLASS it documents views without sideloading too, as AutoSchema does
+        if not isinstance(self.view, SideloadableRelationsMixin):
+            return False
         action = getattr(self.view, "action", None)
         return self.method == "GET" and (action is None or action in self.view.sideloading_actions)
 

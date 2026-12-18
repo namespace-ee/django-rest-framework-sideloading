@@ -281,9 +281,24 @@ mean two things, or a 2.x setup. A sideloading serializer chosen per request is 
 
 ## API schema
 
-With [drf-spectacular](https://github.com/tfranzel/drf-spectacular) installed, the `sideload` parameter is documented on
-the actions that sideload, as one comma-separated value, with its choices and an example for each multi-source
-sideload.
+With [drf-spectacular](https://github.com/tfranzel/drf-spectacular), make `SideloadingAutoSchema` the schema class, for
+the project or for a view:
+
+```python
+REST_FRAMEWORK = {
+    "DEFAULT_SCHEMA_CLASS": "drf_sideloading.schema.SideloadingAutoSchema",
+}
+
+
+class ProductViewSet(SideloadableRelationsMixin, viewsets.ModelViewSet):
+    schema = SideloadingAutoSchema()
+```
+
+It is drf-spectacular's `AutoSchema`, and documents views without sideloading as that does. With a schema class of
+your own, combine them: `class ProjectAutoSchema(SideloadingAutoSchema, MyAutoSchema)`.
+
+It documents the `sideload` parameter on the actions that sideload, as one comma-separated value, with its choices and
+the bracket form of each multi-source sideload.
 
 Their responses stay documented as the plain ones: OpenAPI describes one response per status code, not one per query
 parameter. To document them as the plain response or the sideloaded one, turn it on:

@@ -1,4 +1,3 @@
-import importlib.util
 import re
 from typing import Dict, Optional
 
@@ -42,12 +41,6 @@ class SideloadableRelationsMixin:
     sideloading_query_param_name = "sideload"
     sideloading_serializer_class = None
     sideloading_actions = ("list", "retrieve")
-
-    if importlib.util.find_spec("drf_spectacular") is not None:
-        from drf_sideloading.schema import SideloadingAutoSchema
-
-        # note: if required, the user can overwrite the schema
-        schema = SideloadingAutoSchema()
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)

@@ -6,11 +6,21 @@ from django.test import override_settings
 from drf_sideloading.mixins import SideloadableRelationsMixin
 
 spectacular_installed = importlib.util.find_spec("drf_spectacular") is not None
+# how a project documents its sideloading views
+SIDELOADING_SCHEMA = "drf_sideloading.schema.SideloadingAutoSchema"
 
 
-def test_schema_support_follows_drf_spectacular_availability():
-    """The library must import cleanly whether or not drf-spectacular is installed."""
-    assert ("schema" in vars(SideloadableRelationsMixin)) is spectacular_installed
+def test_the_mixin_leaves_the_views_schema_to_the_project():
+    """Its views keep the project's DEFAULT_SCHEMA_CLASS, whether or not drf-spectacular is installed."""
+    assert "schema" not in vars(SideloadableRelationsMixin)
+
+
+@pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
+@override_settings(REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": SIDELOADING_SCHEMA})
+def test_the_sideloading_schema_documents_other_views_as_drf_spectacular_does():
+    from tests.viewsets import SupplierViewSet
+
+    assert parameter_names(schema_of(SupplierViewSet), "/product/") == []
 
 
 @pytest.mark.skipif(spectacular_installed, reason="drf-spectacular is installed")
@@ -21,14 +31,7 @@ def test_schema_module_is_not_imported_without_drf_spectacular():
 
 
 @pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
-def test_mixin_uses_the_sideloading_schema():
-    from drf_sideloading.schema import SideloadingAutoSchema
-
-    assert isinstance(vars(SideloadableRelationsMixin)["schema"], SideloadingAutoSchema)
-
-
-@pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
-@override_settings(REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema"})
+@override_settings(REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": SIDELOADING_SCHEMA})
 def test_sideload_parameter_is_documented():
     from drf_spectacular.generators import SchemaGenerator
 
@@ -60,7 +63,7 @@ def parameter_names(paths, path, method="get"):
 
 
 @pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
-@override_settings(REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema"})
+@override_settings(REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": SIDELOADING_SCHEMA})
 def test_only_the_actions_that_sideload_document_it():
     from tests.viewsets import ProductViewSet
 
@@ -77,7 +80,7 @@ def test_only_the_actions_that_sideload_document_it():
 
 
 @pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
-@override_settings(REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema"})
+@override_settings(REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": SIDELOADING_SCHEMA})
 def test_the_views_own_parameters_and_query_parameter_name_are_kept():
     from drf_spectacular.utils import OpenApiParameter, extend_schema
 
@@ -101,7 +104,7 @@ SIDELOADED = {"$ref": "#/components/schemas/ProductSideloadable"}
 
 
 @pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
-@override_settings(REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema"})
+@override_settings(REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": SIDELOADING_SCHEMA})
 def test_responses_are_the_plain_ones_by_default():
     from tests.viewsets import ListOnlyProductViewSet
 
@@ -111,7 +114,7 @@ def test_responses_are_the_plain_ones_by_default():
 
 @pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
 @override_settings(
-    REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema"},
+    REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": SIDELOADING_SCHEMA},
     DRF_SIDELOADING={"SCHEMA_INCLUDE_SIDELOADED_RESPONSES": True},
 )
 def test_sideloaded_responses_can_be_described():
@@ -164,7 +167,7 @@ def test_sideloaded_responses_can_be_described():
 
 @pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
 @override_settings(
-    REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema"},
+    REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": SIDELOADING_SCHEMA},
     DRF_SIDELOADING={"SCHEMA_INCLUDE_SIDELOADED_RESPONSES": True},
 )
 def test_the_sideloaded_response_component_is_named_as_drf_spectacular_names_serializers():
@@ -181,7 +184,7 @@ def test_the_sideloaded_response_component_is_named_as_drf_spectacular_names_ser
 
 
 @pytest.mark.skipif(not spectacular_installed, reason="requires drf-spectacular")
-@override_settings(REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema"})
+@override_settings(REST_FRAMEWORK={"DEFAULT_SCHEMA_CLASS": SIDELOADING_SCHEMA})
 def test_the_sideload_parameter_is_one_string_with_its_choices_described():
     from tests.viewsets import ListOnlyProductViewSet
 
