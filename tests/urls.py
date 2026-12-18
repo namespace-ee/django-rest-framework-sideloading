@@ -5,6 +5,7 @@ from tests import viewsets
 
 router = routers.DefaultRouter()
 router.register(r"product", viewsets.ProductViewSet)
+router.register(r"pagedproduct", viewsets.PagedProductViewSet, basename="pagedproduct")
 router.register(r"productlistonly", viewsets.ListOnlyProductViewSet, basename="productlistonly")
 router.register(
     r"productwrongmixinorder", viewsets.ProductViewSetSideloadingBeforeViews, basename="productwrongmixinorder"
