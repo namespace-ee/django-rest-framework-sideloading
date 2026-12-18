@@ -270,8 +270,11 @@ def page_condition(instances, lookup):
     field = foreign_key(model, lookup)
     if field is not None:
         ids = {getattr(instance, field.attname) for instance in instances} - {None}
-        return Q(**{f"{field.target_field.name}__in": ids})
-    return Q(pk__in=model._base_manager.filter(pk__in=[instance.pk for instance in instances]).values(lookup))
+        # a foreign key holds its target's primary key, or with to_field another field's value
+        target = "pk" if field.target_field.primary_key else field.target_field.name
+        return Q(**{f"{target}__in": ids})
+    # the primary keys at the end of the path: a foreign key at its end may hold another field's value (to_field)
+    return Q(pk__in=model._base_manager.filter(pk__in=[instance.pk for instance in instances]).values(f"{lookup}__pk"))
 
 
 ALL_FOREIGN_KEYS = object()

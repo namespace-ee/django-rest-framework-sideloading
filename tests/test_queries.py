@@ -261,7 +261,6 @@ def test_a_sideload_with_a_method_isnt_reused(api, data):
     assert names(response.json()["partners"]) == {"Partner1", "Partner2", "Partner3"}
 
 
-@pytest.mark.xfail(strict=True, reason="review F5")
 def test_a_nested_lookup_ending_in_a_foreign_key_to_another_field(api, data):
     # each brand's number is the other brand's primary key
     first = Brand.objects.create(number=2, name="Brand1")
