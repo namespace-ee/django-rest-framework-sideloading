@@ -73,6 +73,9 @@ class SideLoadableSerializer(serializers.Serializer):
                     f"{cls.__name__}.{name}: {field.serializer_class.__name__} must be a ModelSerializer, the model "
                     "of its Meta is what the sideload loads"
                 )
+            primary_model = getattr(getattr(primary.child, "Meta", None), "model", None)
+            if primary_model is not None:
+                field.check_sources(primary_model, f"{cls.__name__}.{name}", name)
 
     def get_sideload_queryset(self, field, queryset):
         """

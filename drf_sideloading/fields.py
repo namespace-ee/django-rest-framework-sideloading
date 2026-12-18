@@ -69,6 +69,40 @@ class SideloadField(serializers.Field):
         queryset = self.model._default_manager.all() if self.queryset is None else self.queryset.all()
         return self.parent.get_sideload_queryset(self, queryset)
 
+    def check_sources(self, primary_model, where, name):
+        """
+        Refuses sources that can't work: a lookup that isn't a relation path from the primary model, or that leads to
+        a model other than the serializer's (its parents, children and proxies are fine), and querysets of another
+        model or sliced ones.
+        """
+        model = self.model
+        if self.queryset is not None and not same_objects(self.queryset.model, model):
+            raise ImproperlyConfigured(
+                f"{where}: its queryset is of {self.queryset.model.__name__}, not of {model.__name__}"
+            )
+        for source in (self.lookups if self.is_multi_source else {None: self.lookups or name}).values():
+            lookup = lookup_of(source)
+            related = model_at(primary_model, lookup)
+            if related is None:
+                raise ImproperlyConfigured(
+                    f"{where}: its source '{lookup}' is not a relation of {primary_model.__name__}"
+                )
+            if not same_objects(related, model):
+                raise ImproperlyConfigured(
+                    f"{where}: its source '{lookup}' leads to {related.__name__}, not to {model.__name__}"
+                )
+            own_queryset = source.queryset if isinstance(source, Prefetch) else None
+            if own_queryset is not None and not same_objects(own_queryset.model, model):
+                raise ImproperlyConfigured(
+                    f"{where}: its source '{lookup}' has a queryset of {own_queryset.model.__name__}, not of "
+                    f"{model.__name__}"
+                )
+            if own_queryset is not None and own_queryset.query.is_sliced:
+                raise ImproperlyConfigured(
+                    f"{where}: the queryset of its source '{lookup}' can't be sliced: it narrows the objects of all "
+                    "the primary objects at once, not of each"
+                )
+
     def get_filter_backends(self):
         return get_default_filter_backends() if self.filter_backends is None else list(self.filter_backends)
 
@@ -196,6 +230,24 @@ class SideloadField(serializers.Field):
 
     def to_representation(self, value):
         return self.serializer_class(value, many=True, context=self.context).data
+
+
+def model_at(model, lookup):
+    """The model that lookup leads to from model, None if it isn't a path of relations."""
+    for name in lookup.split("__"):
+        try:
+            field = model._meta.get_field(name)
+        except FieldDoesNotExist:
+            return None
+        if not field.is_relation or field.related_model is None:
+            return None
+        model = field.related_model
+    return model
+
+
+def same_objects(model, other):
+    """Whether the objects of one model are objects of the other too: the same model, a parent, a child or a proxy."""
+    return issubclass(model, other) or issubclass(other, model)
 
 
 FIELD_HOOK, SOURCE_HOOK = "get_sideload_queryset", "get_sideload_source_queryset"

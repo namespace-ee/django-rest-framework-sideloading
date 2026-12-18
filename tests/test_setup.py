@@ -95,7 +95,6 @@ def named(model, *fields):
     return type(f"{model.__name__}Serializer", (serializers.ModelSerializer,), {"Meta": meta})
 
 
-@pytest.mark.xfail(strict=True, reason="review F4")
 def test_a_source_must_lead_to_the_serializers_model():
     message = refused(sideloads(categories=SideloadField(CategorySerializer, source="supplier")))
     assert "Sideloads.categories: its source 'supplier' leads to Supplier, not to Category" in message
@@ -103,7 +102,6 @@ def test_a_source_must_lead_to_the_serializers_model():
     assert "Sideloads.suppliers: its source 'category' leads to Category, not to Supplier" in message
 
 
-@pytest.mark.xfail(strict=True, reason="review F4")
 def test_a_misspelled_source_is_refused():
     message = refused(sideloads(categories=SideloadField(CategorySerializer, source="categroy")))
     assert "Sideloads.categories: its source 'categroy' is not a relation of Product" in message
@@ -116,7 +114,6 @@ def test_a_parent_child_or_proxy_model_of_the_source_is_accepted():
     view_with(sideloads(proxies=SideloadField(named(PartnerProxy), source="partners")))()
 
 
-@pytest.mark.xfail(strict=True, reason="review F4")
 def test_the_querysets_must_be_of_the_serializers_model():
     field = SideloadField(CategorySerializer, source="category", queryset=Supplier.objects.all())
     assert "Sideloads.categories: its queryset is of Supplier, not of Category" in refused(sideloads(categories=field))
@@ -126,7 +123,6 @@ def test_the_querysets_must_be_of_the_serializers_model():
     )
 
 
-@pytest.mark.xfail(strict=True, reason="review S4")
 def test_a_sliced_prefetch_source_is_refused():
     field = SideloadField(named(Partner), source=Prefetch("partners", queryset=Partner.objects.all()[:2]))
     assert "can't be sliced" in refused(sideloads(partners=field))
